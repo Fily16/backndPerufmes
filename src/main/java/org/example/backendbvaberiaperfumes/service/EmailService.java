@@ -63,7 +63,7 @@ public class EmailService {
             return r;
         }
         String dest = (to != null && !to.isBlank()) ? to.trim() : mailUsername;
-        String err = sendHtml("Prueba de correo · AromaStudio",
+        String err = sendHtml("Prueba de correo · Nurevia",
                 "<b>El envío de correos funciona.</b> Este es un mensaje de prueba.", new String[]{ dest });
         r.put("result", err == null ? ("ENVIADO OK a " + dest) : ("ERROR -> " + err));
         return r;
@@ -123,7 +123,7 @@ public class EmailService {
                 h.setContentType(org.springframework.http.MediaType.APPLICATION_JSON);
                 h.setBearerAuth(resendApiKey);
                 java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
-                body.put("from", "AromaStudio <" + fromAddr + ">");
+                body.put("from", "Nurevia <" + fromAddr + ">");
                 body.put("to", java.util.Arrays.asList(recipients));
                 body.put("subject", subject);
                 body.put("html", html);
@@ -206,7 +206,7 @@ public class EmailService {
             + "<tr><td style=\"padding:3px 0;color:#777\">Resta por pagar</td><td style=\"padding:3px 0;text-align:right\">S/ " + money(order.getRemainingPen()) + "</td></tr>"
             + "<tr><td style=\"padding:8px 0 0;font-weight:800;font-size:17px\">Total</td><td style=\"padding:8px 0 0;text-align:right;font-weight:800;font-size:17px\">S/ " + money(order.getTotalPen()) + "</td></tr>"
             + "</table>"
-            + "<p style=\"margin-top:18px;font-size:12px;color:#aaa\">AromaStudio · notificación automática de separación</p>"
+            + "<p style=\"margin-top:18px;font-size:12px;color:#aaa\">Nurevia · notificación automática de separación</p>"
             + "</div></div>";
     }
 
