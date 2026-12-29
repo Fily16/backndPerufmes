@@ -178,6 +178,43 @@ class SecurityHardeningTest {
         assertTrue(n.has("offers"));
     }
 
+    /** El costo del proveedor (USD) viajaba a cualquier visitante dentro del catalogo publico. */
+    @Test
+    void costoDeProveedorSoloLoVeElPanel() throws Exception {
+        consolidadoAbierto();
+        Product p = producto("SEC-TEST-COSTO", "Costo Oculto", 100.0);
+        OrderRequest r = new OrderRequest();
+        r.setClientName("Cliente");
+        r.setClientPhone("911222444");
+        r.setChannel("CONSOLIDADO");
+        OrderRequest.OrderItemRequest it = new OrderRequest.OrderItemRequest();
+        it.setProductId(p.getId());
+        it.setQuantity(1);
+        r.setItems(List.of(it));
+        String code = consolidadoService.createOrder(r).getOrderCode();
+
+        for (String ruta : List.of("/api/products", "/api/products/" + p.getId(),
+                "/api/products/" + p.getId() + "/related", "/api/orders/code/" + code)) {
+            JsonNode n = om.readTree(mvc.perform(get(ruta)).andReturn().getResponse().getContentAsString());
+            for (String campo : List.of("priceUsd", "unitCostUsdSnapshot")) {
+                for (JsonNode v : n.findValues(campo)) assertTrue(v.isNull(), ruta + " expone " + campo + ": " + v);
+            }
+        }
+        // El precio de venta sigue saliendo y un token falso no abre el costo.
+        JsonNode publico = om.readTree(mvc.perform(get("/api/products/" + p.getId())
+                .header("Authorization", "Bearer falso")).andReturn().getResponse().getContentAsString());
+        assertTrue(publico.get("priceUsd").isNull());
+        assertEquals(100.0, publico.get("wholesalePricePen").asDouble());
+
+        String t = token();
+        JsonNode panel = om.readTree(mvc.perform(get("/api/admin/products").header("Authorization", "Bearer " + t))
+                .andReturn().getResponse().getContentAsString());
+        assertTrue(panel.findValues("priceUsd").stream().anyMatch(v -> v.asDouble() == 20.0), "el panel sigue viendo el costo");
+        JsonNode pedidos = om.readTree(mvc.perform(get("/api/orders").header("Authorization", "Bearer " + t))
+                .andReturn().getResponse().getContentAsString());
+        assertTrue(pedidos.findValues("priceUsd").stream().anyMatch(v -> v.asDouble() == 20.0), "los pedidos del panel tambien");
+    }
+
     // ================= 3. Inventario y ventas de tienda =================
 
     @Test

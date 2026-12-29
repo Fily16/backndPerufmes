@@ -1,6 +1,8 @@
 package org.example.backendbvaberiaperfumes.model;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import org.example.backendbvaberiaperfumes.config.CostoSoloAdminSerializer;
 import jakarta.persistence.*;
 
 @Entity
@@ -35,6 +37,7 @@ public class OrderItem {
      * Congela el costo igual que unitPricePen congela el ingreso: la ganancia del
      * consolidado deja de derivar cuando cambian ofertas/tipo de cambio despues.
      */
+    @JsonSerialize(using = CostoSoloAdminSerializer.class)
     @Column(name = "unit_cost_usd_snapshot")
     private Double unitCostUsdSnapshot;
 

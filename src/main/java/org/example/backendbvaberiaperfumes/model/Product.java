@@ -1,5 +1,6 @@
 package org.example.backendbvaberiaperfumes.model;
 
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -8,6 +9,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
+import org.example.backendbvaberiaperfumes.config.CostoSoloAdminSerializer;
 
 import java.time.LocalDateTime;
 import java.util.Objects;
@@ -35,6 +37,8 @@ public class Product {
     @Column
     private Integer ml;
 
+    /** Costo de proveedor: la tienda publica lo recibe null (ver CostoSoloAdminSerializer). */
+    @JsonSerialize(using = CostoSoloAdminSerializer.class)
     @Column(name = "price_usd")
     private Double priceUsd;
 
