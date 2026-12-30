@@ -1,8 +1,14 @@
 {
   "_": "GENERADO desde pagina-web/public/contenido/envios.json con herramientas/precios-servidor.mjs. No editar a mano.",
   "pagoAlRecibir": true,
+  "precioFijo": true,
+  "provincia": {
+    "precio": 20,
+    "hastaUnidades": 5
+  },
   "rangos": [
     {
+      "precio": 15,
       "gratisDesde": 149,
       "distritos": [
         "Ate",
@@ -32,6 +38,7 @@
       ]
     },
     {
+      "precio": 18,
       "gratisDesde": 149,
       "distritos": [
         "Callao",
@@ -46,6 +53,7 @@
       ]
     },
     {
+      "precio": 30,
       "gratisDesde": 199,
       "distritos": [
         "Carabayllo",

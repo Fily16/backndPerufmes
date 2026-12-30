@@ -16,7 +16,9 @@ public class OrderBeautyItem {
     private Long id;
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "order_id", nullable = false)
+    // Se borran con el pedido también desde la base: una versión anterior no conoce esta tabla.
+    @JoinColumn(name = "order_id", nullable = false,
+            foreignKey = @ForeignKey(foreignKeyDefinition = "foreign key (order_id) references orders on delete cascade"))
     @JsonIgnore
     private Order order;
 

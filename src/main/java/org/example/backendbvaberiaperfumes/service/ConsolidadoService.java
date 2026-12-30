@@ -433,6 +433,7 @@ public class ConsolidadoService {
         if (BeautyOrderService.has(request)) beauty.addTo(order, request.getBeautyItems());
         boolean wasOnDelivery = order.isPayOnDelivery();
         deliveryRates.applyTo(order, request.getPayOnDelivery());
+        deliveryRates.priceShipping(order, unitsToShip(order));
 
         order.recalculateTotal();
 
@@ -461,6 +462,14 @@ public class ConsolidadoService {
 
         orderRepo.flush(); // una clave repetida choca aquí y no al cerrar la transacción
         return saved;
+    }
+
+    /** Unidades que viajan. Un pack cuenta por los perfumes que trae, como en la bolsa de la web. */
+    private int unitsToShip(Order order) {
+        return order.getItems().stream().mapToInt(OrderItem::getQuantity).sum()
+                + order.getBeautyItems().stream().mapToInt(OrderBeautyItem::getQuantity).sum()
+                + order.getPromos().stream().mapToInt(p -> p.getQuantity() * (p.getPromotionId() == null ? 1
+                        : promotionRepo.findById(p.getPromotionId()).map(x -> Math.max(1, x.getItems().size())).orElse(1))).sum();
     }
 
     /**
@@ -595,7 +604,11 @@ public class ConsolidadoService {
         Order order = orderRepo.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new RuntimeException("Order not found: " + orderId));
         if ("STOCK".equals(order.getChannel())) takeStock(order);
-        order.setPaymentStatus("PAGADO");
+        // Encargo con belleza al recibir: pagar el resto cierra solo los perfumes. Queda VERIFICADO, y recién al marcarlo
+        // otra vez («Entregado y cobrado») pasa a PAGADO.
+        boolean beautyPending = !"STOCK".equals(order.getChannel()) && order.isPayOnDelivery() && !order.getItems().isEmpty()
+                && !java.util.Set.of("VERIFICADO", "PAGADO").contains(order.getPaymentStatus());
+        order.setPaymentStatus(beautyPending ? "VERIFICADO" : "PAGADO");
         if (!isBlank(yapeReference)) order.setYapeReference(yapeReference);
         Order saved = orderRepo.save(order);
         recalculateConsolidadoOf(order);
@@ -858,6 +871,7 @@ public class ConsolidadoService {
         order.getItems().addAll(addedItems);
 
         order.recalculateTotal();
+        deliveryRates.priceShipping(order, unitsToShip(order));
 
         // Deposit: recalculate based on current total units
         double depositPerUnit = pricing.getDepositPerUnit();

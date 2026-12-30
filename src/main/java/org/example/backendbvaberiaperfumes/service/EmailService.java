@@ -327,8 +327,10 @@ public class EmailService {
 
         // Solo en pedidos con belleza que lo llevan: los demás correos quedan como siempre.
         boolean allOnDelivery = order.isPayOnDelivery() && "STOCK".equalsIgnoreCase(order.getChannel());
-        String pago = !order.isPayOnDelivery() ? "" : detailRow("Pago", "<b>Al recibir</b>: S/ " + money(allOnDelivery ? order.getTotalPen() : beautyTotal)
-                + (allOnDelivery ? "" : " de belleza") + (order.isFreeShipping() ? "" : " + envío"));
+        Double shipping = order.getShippingPen();
+        String pago = !order.isPayOnDelivery() ? "" : detailRow("Pago", "<b>Al recibir</b>: S/ " + money((allOnDelivery ? order.getTotalPen() : beautyTotal)
+                + (shipping == null ? 0 : shipping)) + (allOnDelivery ? "" : " de belleza")
+                + (order.isFreeShipping() ? "" : shipping == null ? " + envío" : " (envío S/ " + money(shipping) + " incluido)"));
         String envio = !order.isFreeShipping() ? "" : detailRow("Envío", "<b>Gratis</b>: lo paga Nurevia");
 
         String fecha = order.getUpdatedAt() != null

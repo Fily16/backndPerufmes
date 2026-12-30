@@ -69,7 +69,9 @@ public class Order {
 
     /** Claves de todos los intentos de compra que formaron este pedido: reintentar cualquiera no compra dos veces. */
     @ElementCollection
-    @CollectionTable(name = "order_request_keys", joinColumns = @JoinColumn(name = "order_id"))
+    @CollectionTable(name = "order_request_keys", joinColumns = @JoinColumn(name = "order_id"),
+            // La base las borra con el pedido: así también puede borrarlo una versión anterior, que no conoce esta tabla.
+            foreignKey = @ForeignKey(foreignKeyDefinition = "foreign key (order_id) references orders on delete cascade"))
     @Column(name = "request_key", nullable = false, unique = true, length = 64)
     @JsonIgnore
     private Set<String> requestKeys = new HashSet<>();
@@ -84,6 +86,10 @@ public class Order {
     /** El envío de la belleza lo paga la tienda. Lo calcula el servidor. Vacío en los pedidos de antes (= no). */
     @Column(name = "free_shipping")
     private Boolean freeShipping;
+
+    /** Envío de este pedido en soles, aparte del total: 0 si lo paga la tienda, null si se confirma por WhatsApp. */
+    @Column(name = "shipping_pen")
+    private Double shippingPen;
 
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
@@ -121,6 +127,9 @@ public class Order {
 
     public boolean isFreeShipping() { return Boolean.TRUE.equals(freeShipping); }
     public void setFreeShipping(boolean freeShipping) { this.freeShipping = freeShipping; }
+
+    public Double getShippingPen() { return shippingPen; }
+    public void setShippingPen(Double shippingPen) { this.shippingPen = shippingPen; }
 
     // Getters y Setters
     public Long getId() { return id; }

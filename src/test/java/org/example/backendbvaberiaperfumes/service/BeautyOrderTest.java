@@ -405,7 +405,7 @@ class BeautyOrderTest {
         assertEquals(List.of(true, false), marcas(solo), "el envío gratis cuenta solo la belleza, aunque pase de S/ 149");
         assertEquals(List.of(360.0, 0.0, 360.0), List.of(solo.get("totalPen").asDouble(), solo.get("depositAmountPen").asDouble(), solo.get("remainingPen").asDouble()));
         String correo = html(solo);
-        assertTrue(correo.contains("<b>Al recibir</b>: S/ 360.00 + envío"));
+        assertTrue(correo.contains("<b>Al recibir</b>: S/ 375.00 (envío S/ 15.00 incluido)"));
         assertFalse(correo.toLowerCase().contains("separación"));
         JsonNode normal = crear(conPerfume(new LinkedHashMap<>(lima), p, 2, "STOCK"));
         assertEquals(List.of(false, 2 * porUnidad), List.of(normal.get("payOnDelivery").asBoolean(), normal.get("depositAmountPen").asDouble()), "sin pedirlo, como siempre");
@@ -487,10 +487,13 @@ class BeautyOrderTest {
         abrir();
         String normal = html(crear(aLima("Lince", SOL, 1)));
         assertFalse(normal.contains("Al recibir") || normal.contains("Gratis"));
-        assertTrue(html(crear(con(aLima("Lince", SOL, 1), "payOnDelivery", true))).contains("<b>Al recibir</b>: S/ 64.00 + envío"));
+        assertTrue(html(crear(con(aLima("Lince", SOL, 1), "payOnDelivery", true))).contains("<b>Al recibir</b>: S/ 79.00 (envío S/ 15.00 incluido)"));
         String gratis = html(crear(con(aLima("Lince", SOL, 3), "payOnDelivery", true)));
         assertTrue(gratis.contains("<b>Al recibir</b>: S/ 192.00</td>") && gratis.contains("<b>Gratis</b>"));
-        assertTrue(html(crear(con(conPerfume(aLima("Lince", SOL, 1), perfume(), 3, "CONSOLIDADO"), "payOnDelivery", true))).contains("S/ 64.00 de belleza + envío"));
+        assertTrue(html(crear(con(conPerfume(aLima("Lince", SOL, 1), perfume(), 3, "CONSOLIDADO"), "payOnDelivery", true))).contains("S/ 79.00 de belleza (envío S/ 15.00 incluido)"));
+        JsonNode antes = crear(con(aLima("Lince", SOL, 1), "payOnDelivery", true));
+        jdbc.update("update orders set shipping_pen = null where id = ?", antes.get("id").asLong());
+        assertTrue(html(antes).contains("<b>Al recibir</b>: S/ 64.00 + envío"));
     }
 
     // ============================ correo y lista ============================
@@ -735,6 +738,86 @@ class BeautyOrderTest {
         String code = crear(con(conPerfume(pedido(null), p, 1, "CONSOLIDADO"), "yapeReference", "A".repeat(190))).get("orderCode").asText();
         crear(con(con(conPerfume(pedido(null), p, 1, "CONSOLIDADO"), "yapeReference", "B".repeat(190)), "existingOrderCode", code));
         assertEquals(255, orderRepo.findByOrderCode(code).orElseThrow().getYapeReference().length());
+    }
+
+    @Test
+    void envio_loCalculaElServidor_alCrearSumarYEditar() throws Exception {
+        abrir();
+        Product p = perfume();
+        Map<String, Double> casos = new LinkedHashMap<>();
+        casos.put(" RIMAC ", 15.0); casos.put("Comas", 18.0); casos.put("Lurín", 30.0); casos.put("Ancón", null); casos.put("Luna", null);
+        for (var c : casos.entrySet()) {
+            JsonNode o = crear(aLima(c.getKey(), SOL, 1));
+            assertEquals(c.getValue(), enBase(o).getShippingPen(), c.getKey());
+            assertTrue(o.has("shippingPen") && porCodigo(o).has("shippingPen"));
+            assertEquals(64, o.get("totalPen").asDouble(), "el envío va aparte del total");
+        }
+        assertEquals(0, crear(aLima("Lince", SOL, 3)).get("shippingPen").asDouble(), "gratis");
+        assertEquals(15, crear(conPerfume(aLima("Lince", SOL, 1), p, 9, "CONSOLIDADO")).get("shippingPen").asDouble());
+
+        // Provincia: hasta 5 unidades, contando todo lo que viaja.
+        JsonNode o = crear(conPerfume(pedido(belleza(SOL, 2)), p, 3, "CONSOLIDADO"));
+        String code = o.get("orderCode").asText();
+        assertEquals(20, o.get("shippingPen").asDouble());
+        assertTrue(crear(con(pedido(belleza(SOL, 1)), "existingOrderCode", code)).get("shippingPen").isNull());
+        Map<String, Object> menos = con(conPerfume(pedido(null), p, 2, "CONSOLIDADO"), "existingOrderCode", code);
+        assertEquals(20, leer(llamar(put("/api/orders/edit-by-client"), menos)).get("shippingPen").asDouble());
+        assertTrue(leer(llamar(put("/api/orders/edit-by-client"), conPerfume(menos, p, 3, "CONSOLIDADO"))).get("shippingPen").isNull());
+
+        // Sumar cambiando el destino, y llegar al envío gratis.
+        JsonNode l = crear(aLima("Lince", SOL, 1));
+        assertEquals(30, crear(con(aLima("Lurín", SOL, 1), "existingOrderCode", l.get("orderCode").asText())).get("shippingPen").asDouble());
+        assertEquals(0, crear(con(aLima("Lince", SOL, 1), "existingOrderCode", l.get("orderCode").asText())).get("shippingPen").asDouble());
+    }
+
+    @Test
+    void envio_hastaCincoUnidadesAProvincia_ySinPrecioFijoNoSeDice() throws Exception {
+        Order o = new Order();
+        o.setDeliveryMethod("SHALOM");
+        String base = new String(new org.springframework.core.io.ClassPathResource("envios-lima.json").getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertEquals(20.0, precio(base, o, 5));
+        assertNull(precio(base, o, 6));
+        o.setDeliveryMethod("LIMA"); o.setShippingAddress("Lince");
+        assertEquals(15.0, precio(base, o, 6));
+        for (String sin : List.of(base.replace("\"precioFijo\": true", "\"precioFijo\": false"), base.replace("\"precio\": 18", "\"precio\": 0"), base.replaceFirst("\"precio\": 20", "\"precio\": null"))) {
+            assertNotEquals(base, sin);
+            assertNull(precio(sin, o, 1));
+        }
+        o.setFreeShipping(true);
+        assertEquals(0.0, precio(base.replace("\"precioFijo\": true", "\"precioFijo\": false"), o, 1), "gratis es 0 siempre");
+    }
+    private Double precio(String tarifas, Order o, int unidades) throws Exception {
+        new DeliveryRates(json, new java.io.ByteArrayInputStream(tarifas.getBytes(StandardCharsets.UTF_8))).priceShipping(o, unidades);
+        return o.getShippingPen();
+    }
+
+    /** Pagar el resto de los perfumes no cierra el pedido mientras la belleza se cobre al recibir. */
+    @Test
+    void encargoConBellezaAlRecibir_elRestoNoCierraElPedido() throws Exception {
+        abrir();
+        Product p = perfume();
+        JsonNode o = crear(con(conPerfume(aLima("Lince", SOL, 1), p, 3, "CONSOLIDADO"), "payOnDelivery", true));
+        Long id = o.get("id").asLong();
+        String auth = admin();
+        consolidados.verifyDeposit(id, "x");
+        for (String estado : List.of("VERIFICADO", "PAGADO", "PAGADO")) {
+            assertEquals(200, llamar(put("/api/orders/" + id + "/verify-rest").header("Authorization", auth), Map.of("yapeReference", "")).getStatus());
+            assertEquals(estado, enBase(o).getPaymentStatus());
+        }
+        // Sin belleza al recibir, como siempre.
+        JsonNode normal = crear(conPerfume(aLima("Lince", SOL, 1), p, 3, "CONSOLIDADO"));
+        consolidados.verifyDeposit(normal.get("id").asLong(), "x");
+        consolidados.verifyRestPayment(normal.get("id").asLong(), "x");
+        assertEquals("PAGADO", enBase(normal).getPaymentStatus());
+    }
+
+    /** Una versión anterior no conoce las claves ni la belleza: la base las borra con el pedido. */
+    @Test
+    void borrarElPedidoDirectoEnLaBase_seLlevaSusTablasNuevas() throws Exception {
+        abrir();
+        JsonNode o = crear(con(pedido(belleza(SOL, 1)), "requestKey", UUID.randomUUID().toString()));
+        assertEquals(1, jdbc.update("delete from orders where id = ?", o.get("id").asLong()));
+        for (String t : List.of("order_request_keys", "order_beauty_items")) assertEquals(0L, jdbc.queryForObject("select count(*) from " + t, Long.class), t);
     }
 
     /** La lista del servidor se genera desde la web: si alguien cambia un precio en un solo lado, esto falla. */

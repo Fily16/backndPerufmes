@@ -42,6 +42,7 @@ public class ReviewController {
 
     @GetMapping("/api/reviews")
     public ResponseEntity<?> ofProduct(@RequestParam(required = false) String slug, @RequestParam(required = false) Long productId) {
+        if (slug != null && slug.chars().anyMatch(c -> c < 32)) return ResponseEntity.badRequest().body(Map.of("message", "Ese producto no existe."));
         if (slug != null) return ResponseEntity.ok(reviews.ofSlug(slug));
         if (productId != null) return ResponseEntity.ok(reviews.ofProduct(productId));
         return ResponseEntity.badRequest().body(Map.of("message", "Falta el producto."));

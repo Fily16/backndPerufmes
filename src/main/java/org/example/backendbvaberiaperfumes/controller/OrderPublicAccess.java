@@ -33,7 +33,7 @@ public class OrderPublicAccess {
 
     // Listas de lo permitido: un campo nuevo del pedido no sale al publico hasta agregarlo aqui.
     private static final List<String> FIELDS = List.of("id", "orderCode", "channel", "paymentStatus", "totalPen",
-            "depositAmountPen", "remainingPen", "items", "promos", "beautyItems", "payOnDelivery", "freeShipping", "createdAt");
+            "depositAmountPen", "remainingPen", "items", "promos", "beautyItems", "payOnDelivery", "freeShipping", "shippingPen", "createdAt");
     private static final Map<String, List<String>> LINE_FIELDS = Map.of(
             "items", List.of("id", "product", "quantity", "unitPricePen", "subtotalPen"),
             "promos", List.of("id", "promotionId", "promoName", "quantity", "unitPricePen", "subtotalPen"));

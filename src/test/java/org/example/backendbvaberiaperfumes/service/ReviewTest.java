@@ -115,6 +115,7 @@ class ReviewTest {
             for (String secreto : List.of(o.getOrderCode(), CEL, "999888777", "Soto", "status", "createdAt")) assertFalse(cuerpo.contains(secreto), secreto);
         }
         assertEquals(400, llamar(get("/api/reviews"), null).getStatus());
+        assertEquals(400, llamar(get("/api/reviews").param("slug", "\u0000"), null).getStatus());
     }
 
     @Test
