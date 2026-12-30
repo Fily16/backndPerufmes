@@ -13,6 +13,7 @@ import org.example.backendbvaberiaperfumes.service.nso.NsoBlockedException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -28,15 +29,17 @@ public class OrderController {
     private final OrderItemRepository orderItemRepo;
     private final CurrentAdminProvider currentAdmin;
     private final EmailService emailService;
+    private final OrderPublicAccess publicAccess;
 
     public OrderController(ConsolidadoService consolidadoService, OrderRepository orderRepo,
                           OrderItemRepository orderItemRepo, CurrentAdminProvider currentAdmin,
-                          EmailService emailService) {
+                          EmailService emailService, OrderPublicAccess publicAccess) {
         this.consolidadoService = consolidadoService;
         this.orderRepo = orderRepo;
         this.orderItemRepo = orderItemRepo;
         this.currentAdmin = currentAdmin;
         this.emailService = emailService;
+        this.publicAccess = publicAccess;
     }
 
     /** Marca qué vendedor (admin) gestionó el pedido y lo guarda. */
@@ -52,17 +55,22 @@ public class OrderController {
 
     // Public: client creates an order
     @PostMapping
-    public ResponseEntity<?> createOrder(@Valid @RequestBody OrderRequest request) {
+    public ResponseEntity<?> createOrder(@Valid @RequestBody OrderRequest request, HttpServletRequest http) {
+        // Sumar a un pedido prueba código + celular: comparte el límite de intentos de la consulta.
+        String existing = request.getExistingOrderCode();
+        boolean adding = existing != null && !existing.isBlank();
+        if (adding && publicAccess.isBlocked(http)) return publicAccess.tooMany();
         try {
             Order order = consolidadoService.createOrder(request);
             // Notificar por correo cuando el cliente finaliza su pedido.
             emailService.sendNewOrderNotification(order.getId());
-            return ResponseEntity.ok(order);
+            return ResponseEntity.ok(publicAccess.view(order));
         } catch (NsoBlockedException e) {
             // Perfumes que ya no se venden: el carrito los quita usando unavailableProductIds.
             return ResponseEntity.status(400).body(blockedBody(e));
         } catch (IllegalArgumentException e) {
             // Si hay un error (ej. el código no existe o el celular no coincide), devolvemos un 400 amigable
+            if (adding) publicAccess.record(http, existing, request.getClientPhone());
             return ResponseEntity.status(400).body(Map.of("message", e.getMessage()));
         } catch (Exception e) {
             // Error general del servidor
@@ -94,9 +102,10 @@ public class OrderController {
 
     // Public: get order by code (client looks up their order)
     @GetMapping("/code/{code}")
-    public ResponseEntity<Order> getByCode(@PathVariable String code) {
-        Order order = consolidadoService.getOrderByCode(code);
-        return ResponseEntity.ok(order);
+    public ResponseEntity<?> getByCode(@PathVariable String code,
+                                       @RequestHeader(name = OrderPublicAccess.PHONE_HEADER, required = false) String phone,
+                                       HttpServletRequest http) {
+        return publicAccess.lookup(code, phone, http);
     }
 
     // Admin: verify deposit (separación)
@@ -151,7 +160,8 @@ public class OrderController {
 
     // Public: client edits their own order
     @PutMapping("/edit-by-client")
-    public ResponseEntity<?> editByClient(@Valid @RequestBody OrderRequest request) {
+    public ResponseEntity<?> editByClient(@Valid @RequestBody OrderRequest request, HttpServletRequest http) {
+        if (publicAccess.isBlocked(http)) return publicAccess.tooMany();
         try {
             if (request.getExistingOrderCode() == null || request.getExistingOrderCode().isBlank()) {
                 return ResponseEntity.badRequest().body(Map.of("message", "Se requiere el código de pedido."));
@@ -160,10 +170,11 @@ public class OrderController {
                     request.getExistingOrderCode(),
                     request.getClientPhone(),
                     request.getItems());
-            return ResponseEntity.ok(order);
+            return ResponseEntity.ok(publicAccess.view(order));
         } catch (NsoBlockedException e) {
             return ResponseEntity.status(400).body(blockedBody(e));
         } catch (IllegalArgumentException e) {
+            publicAccess.record(http, request.getExistingOrderCode(), request.getClientPhone());
             return ResponseEntity.status(400).body(Map.of("message", e.getMessage()));
         } catch (Exception e) {
             return ResponseEntity.status(500).body(Map.of("message", "Error al editar el pedido."));
