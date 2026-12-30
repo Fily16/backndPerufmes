@@ -1,0 +1,176 @@
+{
+  "_": "GENERADO desde pagina-web/public/contenido/belleza.json con herramientas/precios-servidor.mjs. No editar a mano.",
+  "productos": [
+    {
+      "slug": "tocobo-cica-cooling-sun-stick",
+      "nombre": "Tocobo Cica Cooling Sun Stick (18 g)",
+      "precios": {
+        "desde1": 64,
+        "desde6": 59,
+        "desde12": 54
+      }
+    },
+    {
+      "slug": "tocobo-cotton-soft-sun-stick",
+      "nombre": "Tocobo Cotton Soft Sun Stick (19 g)",
+      "precios": {
+        "desde1": 66,
+        "desde6": 61,
+        "desde12": 56
+      }
+    },
+    {
+      "slug": "beautyofjoseon-relief-sun",
+      "nombre": "Beauty of Joseon Relief Sun (50 ml)",
+      "precios": {
+        "desde1": 74,
+        "desde6": 68,
+        "desde12": 62
+      }
+    },
+    {
+      "slug": "beautyofjoseon-matte-sun-stick",
+      "nombre": "Beauty of Joseon Matte Sun Stick (18 g)",
+      "precios": {
+        "desde1": 74,
+        "desde6": 69,
+        "desde12": 64
+      }
+    },
+    {
+      "slug": "celimax-pore-dark-spot-sunscreen",
+      "nombre": "Celimax Pore + Dark Spot Sunscreen (50 ml)",
+      "precios": {
+        "desde1": 75,
+        "desde6": 70,
+        "desde12": 65
+      }
+    },
+    {
+      "slug": "celimax-retinal-shot-booster",
+      "nombre": "Celimax Retinal Shot Booster (15 ml)",
+      "precios": {
+        "desde1": 83,
+        "desde6": 77,
+        "desde12": 71
+      }
+    },
+    {
+      "slug": "skin1004-poremizing-deep-cleansing-foam",
+      "nombre": "SKIN1004 Poremizing Deep Cleansing Foam (125 ml)",
+      "precios": {
+        "desde1": 83,
+        "desde6": 77,
+        "desde12": 71
+      }
+    },
+    {
+      "slug": "skin1004-poremizing-clay-stick-mask",
+      "nombre": "SKIN1004 Quick Clay Stick Mask (27 g)",
+      "precios": {
+        "desde1": 84,
+        "desde6": 78,
+        "desde12": 72
+      }
+    },
+    {
+      "slug": "skin1004-hyalu-cica-sun-serum",
+      "nombre": "SKIN1004 Hyalu-Cica Water-Fit Sun Serum (50 ml)",
+      "precios": {
+        "desde1": 85,
+        "desde6": 79,
+        "desde12": 73
+      }
+    },
+    {
+      "slug": "centellian24-madeca-cream-time-reverse",
+      "nombre": "Centellian24 Madeca Cream Time Reverse (50 ml)",
+      "precios": {
+        "desde1": 89,
+        "desde6": 82,
+        "desde12": 75
+      }
+    },
+    {
+      "slug": "skin1004-centella-soothing-cream",
+      "nombre": "SKIN1004 Centella Soothing Cream (75 ml)",
+      "precios": {
+        "desde1": 93,
+        "desde6": 86,
+        "desde12": 79
+      }
+    },
+    {
+      "slug": "medicube-pdrn-pink-peptide-serum",
+      "nombre": "Medicube PDRN Pink Peptide Serum (30 ml)",
+      "precios": {
+        "desde1": 98,
+        "desde6": 91,
+        "desde12": 84
+      }
+    },
+    {
+      "slug": "beautyofjoseon-rice-milk",
+      "nombre": "Beauty of Joseon Glow Replenishing Rice Milk (150 ml)",
+      "precios": {
+        "desde1": 106,
+        "desde6": 98,
+        "desde12": 90
+      }
+    },
+    {
+      "slug": "dralthea-345-relief-cream",
+      "nombre": "Dr.Althea 345 Relief Cream (50 ml)",
+      "precios": {
+        "desde1": 106,
+        "desde6": 98,
+        "desde12": 90
+      }
+    },
+    {
+      "slug": "skin1004-light-cleansing-oil",
+      "nombre": "SKIN1004 Centella Light Cleansing Oil (200 ml)",
+      "precios": {
+        "desde1": 108,
+        "desde6": 101,
+        "desde12": 94
+      }
+    },
+    {
+      "slug": "anua-niacinamide-txa-serum",
+      "nombre": "Anua Niacinamide 10% + TXA 4% (30 ml)",
+      "precios": {
+        "desde1": 116,
+        "desde6": 108,
+        "desde12": 100
+      }
+    },
+    {
+      "slug": "skin1004-tone-brightening-ampoule",
+      "nombre": "SKIN1004 Tone Brightening Capsule Ampoule (100 ml)",
+      "precios": {
+        "desde1": 117,
+        "desde6": 109,
+        "desde12": 101
+      }
+    },
+    {
+      "slug": "beautyofjoseon-dynasty-cream",
+      "nombre": "Beauty of Joseon Dynasty Cream (50 ml)",
+      "precios": {
+        "desde1": 120,
+        "desde6": 111,
+        "desde12": 102
+      }
+    },
+    {
+      "slug": "medicube-pdrn-collagen-capsule-cream",
+      "nombre": "Medicube Pink Collagen Capsule Cream (55 g)",
+      "precios": {
+        "desde1": 122,
+        "desde6": 114,
+        "desde12": 106
+      }
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "_": "GENERADO desde pagina-web/public/contenido/envios.json con herramientas/precios-servidor.mjs. No editar a mano.",
+  "pagoAlRecibir": true,
+  "rangos": [
+    {
+      "gratisDesde": 149,
+      "distritos": [
+        "Ate",
+        "Barranco",
+        "Bellavista",
+        "Breña",
+        "Carmen de la Legua Reynoso",
+        "Cercado de Lima",
+        "El Agustino",
+        "Jesús María",
+        "La Molina",
+        "La Perla",
+        "La Victoria",
+        "Lince",
+        "Magdalena del Mar",
+        "Miraflores",
+        "Pueblo Libre",
+        "Rímac",
+        "San Borja",
+        "San Isidro",
+        "San Juan de Lurigancho",
+        "San Luis",
+        "San Miguel",
+        "Santa Anita",
+        "Santiago de Surco",
+        "Surquillo"
+      ]
+    },
+    {
+      "gratisDesde": 149,
+      "distritos": [
+        "Callao",
+        "Chorrillos",
+        "Comas",
+        "Independencia",
+        "Los Olivos",
+        "San Juan de Miraflores",
+        "San Martín de Porres",
+        "Villa El Salvador",
+        "Villa María del Triunfo"
+      ]
+    },
+    {
+      "gratisDesde": 199,
+      "distritos": [
+        "Carabayllo",
+        "Chaclacayo",
+        "La Punta",
+        "Lurigancho",
+        "Lurín",
+        "Mi Perú",
+        "Pachacámac",
+        "Puente Piedra",
+        "Santa Rosa",
+        "Ventanilla"
+      ]
+    }
+  ]
+}

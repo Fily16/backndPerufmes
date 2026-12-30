@@ -31,6 +31,18 @@ public class OrderRequest {
     /** Promociones (packs) compradas en este pedido. */
     private List<PromoLineRequest> promotions;
 
+    /** Productos de belleza: solo qué y cuánto. El precio lo pone el servidor. */
+    private List<BeautyLineRequest> beautyItems;
+
+    /** Clave del intento, opcional. Con la misma clave se devuelve el mismo pedido, sin crear otro. */
+    private String requestKey;
+
+    /** Paga al recibir (solo belleza en Lima y Callao). null = no lo dijo. */
+    private Boolean payOnDelivery;
+
+    public Boolean getPayOnDelivery() { return payOnDelivery; }
+    public void setPayOnDelivery(Boolean payOnDelivery) { this.payOnDelivery = payOnDelivery; }
+
     // Getters y Setters
     public String getClientName() { return clientName; }
     public void setClientName(String clientName) { this.clientName = clientName; }
@@ -74,6 +86,23 @@ public class OrderRequest {
 
     public List<PromoLineRequest> getPromotions() { return promotions; }
     public void setPromotions(List<PromoLineRequest> promotions) { this.promotions = promotions; }
+
+    public List<BeautyLineRequest> getBeautyItems() { return beautyItems; }
+    public void setBeautyItems(List<BeautyLineRequest> beautyItems) { this.beautyItems = beautyItems; }
+
+    public String getRequestKey() { return requestKey; }
+    public void setRequestKey(String requestKey) { this.requestKey = requestKey; }
+
+    public static class BeautyLineRequest {
+        private String slug;
+        private Integer quantity;
+
+        public String getSlug() { return slug; }
+        public void setSlug(String slug) { this.slug = slug; }
+
+        public Integer getQuantity() { return quantity; }
+        public void setQuantity(Integer quantity) { this.quantity = quantity; }
+    }
 
     public static class PromoLineRequest {
         private Long promotionId;

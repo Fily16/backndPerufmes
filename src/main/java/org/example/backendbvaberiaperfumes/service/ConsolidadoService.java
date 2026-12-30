@@ -32,12 +32,16 @@ public class ConsolidadoService {
     private final CostBasisService costBasis;
     private final PurchasePlanRepository planRepo;
     private final org.example.backendbvaberiaperfumes.service.nso.NsoGate nsoGate;
+    private final BeautyOrderService beauty;
+    private final DeliveryRates deliveryRates;
 
     public ConsolidadoService(ConsolidadoRepository consolidadoRepo, OrderRepository orderRepo,
                               ProductRepository productRepo, PricingService pricing,
                               RetailService retailService, PromotionRepository promotionRepo,
                               CostBasisService costBasis, PurchasePlanRepository planRepo,
-                              org.example.backendbvaberiaperfumes.service.nso.NsoGate nsoGate) {
+                              org.example.backendbvaberiaperfumes.service.nso.NsoGate nsoGate,
+                              BeautyOrderService beauty,
+                              DeliveryRates deliveryRates) {
         this.consolidadoRepo = consolidadoRepo;
         this.orderRepo = orderRepo;
         this.productRepo = productRepo;
@@ -47,6 +51,8 @@ public class ConsolidadoService {
         this.costBasis = costBasis;
         this.planRepo = planRepo;
         this.nsoGate = nsoGate;
+        this.beauty = beauty;
+        this.deliveryRates = deliveryRates;
     }
 
     private static double nz(Double v) { return v != null ? v : 0; }
@@ -232,14 +238,35 @@ public class ConsolidadoService {
         boolean hasPromos = request.getPromotions() != null && !request.getPromotions().isEmpty();
         String channel = (hasPromos || "STOCK".equalsIgnoreCase(request.getChannel())) ? "STOCK" : "CONSOLIDADO";
 
+        // Solo productos de belleza: no dependen del plazo ni del consolidado, así que van como STOCK (el canal que
+        // todos los cálculos del consolidado ya ignoran). Con perfumes, manda el canal de los perfumes.
+        boolean onlyBeauty = BeautyOrderService.has(request) && !hasPromos
+                && (request.getItems() == null || request.getItems().isEmpty());
+        if (onlyBeauty) channel = "STOCK";
+
+        String requestKey = cleanRequestKey(request.getRequestKey());
+
         // 1. ¿Agregar a un pedido existente?
         if (request.getExistingOrderCode() != null && !request.getExistingOrderCode().trim().isEmpty()) {
+            if (requestKey != null && orderRepo.claimRequestKey(request.getExistingOrderCode().trim(), requestKey) == 0
+                    && orderRepo.findByRequestKey(requestKey).isPresent()) {
+                throw new DuplicateRequestException();
+            }
             order = orderRepo.findByOrderCode(request.getExistingOrderCode().trim())
                     .orElseThrow(() -> new IllegalArgumentException("El código de pedido ingresado no existe."));
 
             if (!order.getClientPhone().replaceAll("\\s+", "").equals(
                     request.getClientPhone().replaceAll("\\s+", ""))) {
                 throw new IllegalArgumentException("El celular debe coincidir con el pedido original.");
+            }
+
+            if (onlyBeauty) {
+                // La belleza se suma a cualquier tipo de pedido sin cambiarle el canal ni exigir plazo, pero solo
+                // mientras no esté aceptado: después no hay cómo avisar que creció sin tocar su estado.
+                if (!"PENDIENTE_SEPARACION".equals(order.getPaymentStatus())) {
+                    throw new IllegalArgumentException("Ese pedido ya fue atendido. Desmarca «sumar a un pedido» y haz uno nuevo.");
+                }
+                channel = order.getChannel() != null ? order.getChannel() : channel;
             }
 
             // El canal de un pedido queda fijado al crearlo y NO se puede cambiar al
@@ -253,15 +280,19 @@ public class ConsolidadoService {
             }
             channel = order.getChannel() != null ? order.getChannel() : channel;
 
+            if (Boolean.TRUE.equals(request.getPayOnDelivery()) && !"PENDIENTE_SEPARACION".equals(order.getPaymentStatus())) {
+                throw new IllegalArgumentException("Ese pedido ya fue atendido. Haz uno nuevo para pagar al recibir.");
+            }
+
             // El candado de plazo aplica SOLO al canal por encargo: agregar a un pedido de
             // stock sigue permitido aunque el consolidado ya haya cerrado.
-            if ("CONSOLIDADO".equals(channel) && !isOpenForOrders(order.getConsolidado())) {
+            if (!onlyBeauty && "CONSOLIDADO".equals(channel) && !isOpenForOrders(order.getConsolidado())) {
                 throw new IllegalArgumentException("El consolidado de este pedido ya fue cerrado.");
             }
 
             String oldYape = order.getYapeReference() != null ? order.getYapeReference() : "Sin Voucher";
             String newYape = request.getYapeReference() != null ? request.getYapeReference() : "Sin Voucher";
-            order.setYapeReference(oldYape + " | " + newYape);
+            if (!onlyBeauty) order.setYapeReference(oldYape + " | " + newYape);
             order.setPaymentStatus("PENDIENTE_SEPARACION");
 
         } else {
@@ -277,8 +308,9 @@ public class ConsolidadoService {
                 // STOCK: venta inmediata. Se ancla al consolidado mas nuevo SIN importar su
                 // status (los computos del consolidado ya excluyen el canal STOCK); un FK null
                 // lo haria invisible en el panel admin.
-                anchor = consolidadoRepo.findFirstByOrderByCreatedAtDesc()
-                        .orElseThrow(() -> new RuntimeException("No hay consolidado registrado."));
+                anchor = consolidadoRepo.findFirstByOrderByCreatedAtDesc().orElse(null);
+                // Un pedido solo de belleza se registra igual aunque todavía no exista ningún consolidado.
+                if (anchor == null && !onlyBeauty) throw new RuntimeException("No hay consolidado registrado.");
             }
 
             order = new Order();
@@ -290,6 +322,7 @@ public class ConsolidadoService {
 
             // Inicializar la lista si es nuevo
             order.setItems(new ArrayList<>());
+            order.setRequestKey(requestKey);
         }
 
         // 3. Actualizar datos de envío si el cliente los cambió o los llenó por primera vez
@@ -384,6 +417,10 @@ public class ConsolidadoService {
             }
         }
 
+        // 4c. Agregar productos de belleza. No suman a newUnitsAdded: la separación es solo de perfumes.
+        if (BeautyOrderService.has(request)) beauty.addTo(order, request.getBeautyItems());
+        deliveryRates.applyTo(order, request.getPayOnDelivery());
+
         order.recalculateTotal();
 
         // 5. Cobrar SOLO la separación de las unidades nuevas añadidas
@@ -399,11 +436,32 @@ public class ConsolidadoService {
             saved.setOrderCode("AS-" + String.format("%04d", saved.getId()));
             saved = orderRepo.save(saved);
         } else {
-            recalculateConsolidado(saved.getConsolidado().getId());
+            recalculateConsolidadoOf(saved);
         }
 
         return saved;
     }
+
+    /** Un pedido solo de belleza puede no tener consolidado: entonces no hay nada que recalcular. */
+    private void recalculateConsolidadoOf(Order order) {
+        if (order.getConsolidado() != null) recalculateConsolidado(order.getConsolidado().getId());
+    }
+
+    /** Clave de intento del navegador; null si no vino. Corta o rara se rechaza: tiene que ser imposible de repetir por azar. */
+    public static String cleanRequestKey(String key) {
+        if (key == null || key.isBlank()) return null;
+        if (!key.matches("[A-Za-z0-9-]{16,64}")) throw new IllegalArgumentException("No pudimos leer el pedido. Actualiza la página e inténtalo otra vez.");
+        return key;
+    }
+
+    /** Pedido que ya se registró con esa clave (reintento del mismo intento de compra). */
+    public Optional<Order> findByRequestKey(String key) {
+        String k = cleanRequestKey(key);
+        return k == null ? Optional.empty() : orderRepo.findByRequestKey(k);
+    }
+
+    /** El mismo intento ya se registró: quien llama debe devolver ese pedido, sin crear otro ni repetir el correo. */
+    public static class DuplicateRequestException extends RuntimeException {}
 
     /**
      * Perfumes del catalogo que traen las promos del pedido (los items exclusivos, sin productId, no cuentan).
@@ -459,7 +517,7 @@ public class ConsolidadoService {
         order.setPaymentStatus("SEPARADO");
         order.setYapeReference(yapeReference);
         Order saved = orderRepo.save(order);
-        recalculateConsolidado(order.getConsolidado().getId());
+        recalculateConsolidadoOf(order);
         return saved;
     }
 
@@ -470,7 +528,7 @@ public class ConsolidadoService {
         order.setPaymentStatus("PAGADO");
         order.setYapeReference(yapeReference);
         Order saved = orderRepo.save(order);
-        recalculateConsolidado(order.getConsolidado().getId());
+        recalculateConsolidadoOf(order);
         return saved;
     }
 
@@ -481,7 +539,7 @@ public class ConsolidadoService {
         order.setPaymentStatus("VERIFICADO");
         order.setYapeReference(yapeReference);
         Order saved = orderRepo.save(order);
-        recalculateConsolidado(order.getConsolidado().getId());
+        recalculateConsolidadoOf(order);
         return saved;
     }
 
@@ -491,7 +549,7 @@ public class ConsolidadoService {
                 .orElseThrow(() -> new RuntimeException("Order not found: " + orderId));
         order.setPaymentStatus("RECHAZADO");
         Order saved = orderRepo.save(order);
-        recalculateConsolidado(order.getConsolidado().getId());
+        recalculateConsolidadoOf(order);
         return saved;
     }
 
@@ -741,7 +799,7 @@ public class ConsolidadoService {
         order.setRemainingPen(order.getTotalPen() - order.getDepositAmountPen());
 
         Order saved = orderRepo.save(order);
-        recalculateConsolidado(order.getConsolidado().getId());
+        recalculateConsolidadoOf(order);
         return saved;
     }
 

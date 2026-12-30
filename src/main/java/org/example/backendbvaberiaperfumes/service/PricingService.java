@@ -72,7 +72,7 @@ public class PricingService {
     }
 
     public String getYapeNumber() {
-        return configValue("yape_number").orElse("903250695");
+        return configValue("yape_number").orElse("933134699");
     }
 
     public double getDepositPerUnit() {

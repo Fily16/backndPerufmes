@@ -1,9 +1,12 @@
 package org.example.backendbvaberiaperfumes.service;
 
 import jakarta.mail.internet.MimeMessage;
+import org.example.backendbvaberiaperfumes.model.Claim;
 import org.example.backendbvaberiaperfumes.model.Order;
+import org.example.backendbvaberiaperfumes.model.OrderBeautyItem;
 import org.example.backendbvaberiaperfumes.model.OrderItem;
 import org.example.backendbvaberiaperfumes.model.Product;
+import org.example.backendbvaberiaperfumes.repository.OrderBeautyItemRepository;
 import org.example.backendbvaberiaperfumes.repository.OrderItemRepository;
 import org.example.backendbvaberiaperfumes.repository.OrderRepository;
 import org.springframework.beans.factory.annotation.Value;
@@ -26,6 +29,7 @@ public class EmailService {
     private final JavaMailSender mailSender;
     private final OrderRepository orderRepo;
     private final OrderItemRepository orderItemRepo;
+    private final OrderBeautyItemRepository beautyRepo;
 
     @Value("${spring.mail.username:}")
     private String mailUsername;
@@ -43,10 +47,20 @@ public class EmailService {
     @Value("${app.notify.emails:}")
     private String notifyEmails;
 
-    public EmailService(JavaMailSender mailSender, OrderRepository orderRepo, OrderItemRepository orderItemRepo) {
+    /** Quien vende, para la Hoja de Reclamacion. El domicilio no se muestra mientras este vacio. */
+    @Value("${app.claims.provider.name:}")
+    private String providerName;
+    @Value("${app.claims.provider.ruc:}")
+    private String providerRuc;
+    @Value("${app.claims.provider.address:}")
+    private String providerAddress;
+
+    public EmailService(JavaMailSender mailSender, OrderRepository orderRepo, OrderItemRepository orderItemRepo,
+                        OrderBeautyItemRepository beautyRepo) {
         this.mailSender = mailSender;
         this.orderRepo = orderRepo;
         this.orderItemRepo = orderItemRepo;
+        this.beautyRepo = beautyRepo;
     }
 
     /** Diagnóstico: intenta enviar un correo de prueba y devuelve el resultado o el error exacto. */
@@ -105,11 +119,98 @@ public class EmailService {
         List<OrderItem> items = orderItemRepo.findByOrderId(orderId); // product es EAGER
 
         String subject = "Nuevo pedido · " + safe(order.getOrderCode()) + " · " + safe(order.getClientName());
-        String html = buildHtml(order, items);
+        String html = buildHtml(order, items, beautyRepo.findByOrderIdOrderById(orderId));
 
         String err = sendHtml(subject, html, recipients);
         if (err == null) System.out.println("[EmailService] Notificación enviada (" + method() + ") para " + order.getOrderCode());
         else System.err.println("[EmailService] Error enviando correo: " + err);
+    }
+
+    /** Hoja de Reclamacion ya guardada: aviso al duenio y copia al consumidor, en segundo plano. */
+    public void sendClaim(Claim claim) {
+        new Thread(() -> {
+            if (!configured()) {
+                System.err.println("[EmailService] Sin credenciales: la hoja " + claim.getCode() + " no se envio por correo.");
+                return;
+            }
+            String type = "QUEJA".equals(claim.getType()) ? "Queja" : "Reclamo";
+            String[] owner = Arrays.stream(notifyEmails.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toArray(String[]::new);
+            if (owner.length > 0) sendClaimTo("aviso", claim, type + " N° " + claim.getCode() + " · Libro de Reclamaciones", buildClaimHtml(claim, true), owner);
+            String copy = claim.getEmail() != null ? claim.getEmail() : claim.getGuardianEmail();
+            if (copy != null) sendClaimTo("copia", claim, "Tu Hoja de Reclamación N° " + claim.getCode() + " · Nurevia", buildClaimHtml(claim, false), new String[]{ copy });
+        }, "claim-mail-" + claim.getSheetNumber()).start();
+    }
+
+    /** El detalle del error puede traer correos: en el registro solo va el numero de hoja. */
+    private void sendClaimTo(String what, Claim claim, String subject, String html, String[] to) {
+        if (sendHtml(subject, html, to) != null) {
+            System.err.println("[EmailService] No salio el correo (" + what + ") de la hoja " + claim.getCode() + "; esta guardada en el panel.");
+        }
+    }
+
+    /** Hoja completa, con los mismos datos del Anexo I del Reglamento del Libro de Reclamaciones. */
+    String buildClaimHtml(Claim c, boolean forOwner) {
+        java.time.ZonedDateTime when = c.getCreatedAt().atZone(Claim.LIMA);
+        StringBuilder rows = new StringBuilder();
+        claimSection(rows, "Proveedor");
+        claimRow(rows, "Nombre", providerName);
+        claimRow(rows, "RUC", providerRuc);
+        claimRow(rows, "Domicilio", providerAddress);
+        claimSection(rows, "Consumidor");
+        claimRow(rows, "Nombre", c.getConsumerName());
+        claimRow(rows, "Documento", ("PASAPORTE".equals(c.getDocumentType()) ? "Pasaporte" : c.getDocumentType()) + " " + c.getDocumentNumber());
+        claimRow(rows, "Domicilio", c.getAddress());
+        claimRow(rows, "Teléfono", c.getPhone());
+        claimRow(rows, "Correo", c.getEmail());
+        if (c.isMinor()) {
+            claimSection(rows, "Padre, madre o representante (menor de edad)");
+            claimRow(rows, "Nombre", c.getGuardianName());
+            claimRow(rows, "Domicilio", c.getGuardianAddress());
+            claimRow(rows, "Teléfono", c.getGuardianPhone());
+            claimRow(rows, "Correo", c.getGuardianEmail());
+        }
+        claimSection(rows, "Producto o servicio");
+        claimRow(rows, "Tipo", "SERVICIO".equals(c.getItemType()) ? "Servicio" : "Producto");
+        claimRow(rows, "Descripción", c.getItemDescription());
+        claimRow(rows, "Pedido", c.getOrderCode());
+        claimRow(rows, "Monto", c.getAmountPen() == null ? null : "S/ " + money(c.getAmountPen()));
+        claimSection(rows, "QUEJA".equals(c.getType()) ? "Queja" : "Reclamo");
+        claimRow(rows, "Detalle", c.getDetail());
+        claimRow(rows, "Pedido del consumidor", c.getRequest());
+        claimRow(rows, "Respuesta por", "CARTA".equals(c.getResponseChannel()) ? "Carta al domicilio" : "Correo electrónico");
+        claimRow(rows, "Conformidad", "El consumidor declaró estar conforme con lo escrito.");
+
+        String intro = forOwner
+                ? "Responde por escrito, por " + ("CARTA".equals(c.getResponseChannel()) ? "carta" : "correo") + ", en 15 días hábiles como máximo. No se puede ampliar. "
+                    + "Sin contar feriados, vence el " + claimDeadline(when.toLocalDate()).format(DateTimeFormatter.ofPattern("dd/MM/yyyy")) + "."
+                : "Recibimos tu hoja. Te responderemos por escrito en 15 días hábiles como máximo.";
+        return "<div style=\"font-family:Arial,Helvetica,sans-serif;max-width:640px;margin:0 auto;color:#1a1a1a\">"
+            + "<h2 style=\"margin:0;font-size:20px\">Libro de Reclamaciones</h2>"
+            + "<p style=\"margin:4px 0 0;font-size:15px\"><b>Hoja de Reclamación N° " + c.getCode() + "</b><br>"
+            + when.format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")) + " (hora de Lima)</p>"
+            + "<p style=\"margin:14px 0;font-size:14px\">" + intro + "</p>"
+            + "<table style=\"width:100%;border-collapse:collapse;font-size:14px\">" + rows + "</table>"
+            + "<p style=\"margin-top:18px;font-size:12px;color:#555\">La formulación del reclamo no impide acudir a otras vías de solución de controversias ni es requisito previo para interponer una denuncia ante el INDECOPI. "
+            + "El proveedor debe dar respuesta en un plazo no mayor a quince (15) días hábiles.</p></div>";
+    }
+
+    private static void claimSection(StringBuilder rows, String title) {
+        rows.append("<tr><td colspan=\"2\" style=\"padding:16px 0 4px;border-bottom:1px solid #1a1a1a;font-weight:700\">").append(title).append("</td></tr>");
+    }
+
+    private static void claimRow(StringBuilder rows, String label, String value) {
+        if (value == null || value.isBlank()) return;
+        rows.append("<tr><td style=\"padding:6px 12px 6px 0;width:150px;color:#555;vertical-align:top\">").append(label)
+            .append("</td><td style=\"padding:6px 0;vertical-align:top\">").append(esc(value).replace("\n", "<br>")).append("</td></tr>");
+    }
+
+    /** 15 dias de lunes a viernes desde el dia siguiente. No conoce feriados: con ellos el plazo real es posterior. */
+    static java.time.LocalDate claimDeadline(java.time.LocalDate day) {
+        for (int left = 15; left > 0; ) {
+            day = day.plusDays(1);
+            if (day.getDayOfWeek().getValue() < 6) left--;
+        }
+        return day;
     }
 
     /** Envía HTML a los destinatarios. Devuelve null si OK, o el mensaje de error.
@@ -148,7 +249,10 @@ public class EmailService {
         }
     }
 
-    private String buildHtml(Order order, List<OrderItem> items) {
+    /** Sin productos de belleza el correo es el de siempre. Solo belleza: sin separación ni canal de perfumes. */
+    String buildHtml(Order order, List<OrderItem> items, List<OrderBeautyItem> beauty) {
+        double beautyTotal = beauty.stream().mapToDouble(OrderBeautyItem::getSubtotalPen).sum(); // de la lista: aquí el pedido ya no tiene sesión
+        boolean onlyBeauty = !beauty.isEmpty() && items.isEmpty() && Math.abs(beautyTotal - (order.getTotalPen() != null ? order.getTotalPen() : 0)) < 0.005;
         StringBuilder rows = new StringBuilder();
         int totalUnits = 0;
         for (OrderItem it : items) {
@@ -168,6 +272,22 @@ public class EmailService {
                 .append("</tr>");
         }
 
+        if (!beauty.isEmpty() && !onlyBeauty) {
+            rows.append("<tr><td colspan=\"5\" style=\"padding:14px 6px 4px;font-size:12px;color:#999;font-weight:700\">Belleza</td></tr>");
+        }
+        for (OrderBeautyItem b : beauty) {
+            totalUnits += b.getQuantity();
+            rows.append("<tr>")
+                .append("<td colspan=\"2\" style=\"padding:8px 6px;border-bottom:1px solid #eee;font-size:14px\">").append(esc(b.getProductName())).append("</td>")
+                .append("<td style=\"padding:8px 6px;border-bottom:1px solid #eee;text-align:center;font-weight:700\">x").append(b.getQuantity()).append("</td>")
+                .append("<td style=\"padding:8px 6px;border-bottom:1px solid #eee;text-align:right\">S/ ").append(money(b.getUnitPricePen())).append("</td>")
+                .append("<td style=\"padding:8px 6px;border-bottom:1px solid #eee;text-align:right;font-weight:700\">S/ ").append(money(b.getSubtotalPen())).append("</td>")
+                .append("</tr>");
+        }
+        String channel = "STOCK".equalsIgnoreCase(order.getChannel()) ? "Entrega inmediata (stock)" : "Consolidado (por encargo)";
+        if (onlyBeauty) channel = "Belleza";
+        else if (!beauty.isEmpty()) channel += " + belleza";
+
         String delivery;
         if ("SHALOM".equalsIgnoreCase(order.getDeliveryMethod()) || "PROVINCIA".equalsIgnoreCase(order.getDeliveryMethod())) {
             String destino = (order.getShippingDepartment() != null || order.getShippingAgency() != null)
@@ -179,8 +299,15 @@ public class EmailService {
                     "Destino: " + esc(destino) + "<br>" +
                     "Teléfono: " + safe(order.getShippingPhone());
         } else {
-            delivery = "<b>Lima</b> (coordinar entrega)";
+            // En Lima la tienda guarda el distrito en shippingAddress; los pedidos de antes no lo traen.
+            String distrito = order.getShippingAddress();
+            delivery = "<b>Lima</b> (coordinar entrega)" + (distrito == null || distrito.isBlank() ? "" : "<br>Distrito: " + esc(distrito.trim()));
         }
+
+        // Solo en pedidos con belleza que lo llevan: los demás correos quedan como siempre.
+        String pago = !order.isPayOnDelivery() ? "" : detailRow("Pago", "<b>Al recibir</b>: S/ " + money(beautyTotal)
+                + (onlyBeauty ? "" : " de belleza") + (order.isFreeShipping() ? "" : " + envío"));
+        String envio = !order.isFreeShipping() ? "" : detailRow("Envío", "<b>Gratis</b>: lo paga Nurevia");
 
         String fecha = order.getUpdatedAt() != null
                 ? order.getUpdatedAt().format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")) : "";
@@ -193,21 +320,26 @@ public class EmailService {
             + "<div style=\"border:1px solid #eee;border-top:none;border-radius:0 0 12px 12px;padding:20px 22px\">"
             + "<table style=\"width:100%;font-size:14px;margin-bottom:14px\">"
             + "<tr><td style=\"padding:3px 0;color:#777\">Realizado por (cliente)</td><td style=\"padding:3px 0;text-align:right;font-weight:600\">" + safe(order.getClientName()) + " · " + safe(order.getClientPhone()) + "</td></tr>"
-            + "<tr><td style=\"padding:3px 0;color:#777\">Canal</td><td style=\"padding:3px 0;text-align:right;font-weight:600\">" + ("STOCK".equalsIgnoreCase(order.getChannel()) ? "Entrega inmediata (stock)" : "Consolidado (por encargo)") + "</td></tr>"
+            + "<tr><td style=\"padding:3px 0;color:#777\">Canal</td><td style=\"padding:3px 0;text-align:right;font-weight:600\">" + channel + "</td></tr>"
             + "<tr><td style=\"padding:3px 0;color:#777;vertical-align:top\">Entrega</td><td style=\"padding:3px 0;text-align:right\">" + delivery + "</td></tr>"
+            + pago + envio
             + "</table>"
             + "<table style=\"width:100%;border-collapse:collapse\">"
             + "<thead><tr style=\"text-align:left;font-size:12px;color:#999\">"
-            + "<th style=\"padding:6px\"></th><th style=\"padding:6px\">Perfume</th><th style=\"padding:6px;text-align:center\">Cant.</th><th style=\"padding:6px;text-align:right\">Precio</th><th style=\"padding:6px;text-align:right\">Subtotal</th>"
+            + "<th style=\"padding:6px\"></th><th style=\"padding:6px\">" + (onlyBeauty ? "Producto" : "Perfume") + "</th><th style=\"padding:6px;text-align:center\">Cant.</th><th style=\"padding:6px;text-align:right\">Precio</th><th style=\"padding:6px;text-align:right\">Subtotal</th>"
             + "</tr></thead><tbody>" + rows + "</tbody></table>"
             + "<table style=\"width:100%;font-size:15px;margin-top:14px\">"
             + "<tr><td style=\"padding:3px 0;color:#777\">Unidades</td><td style=\"padding:3px 0;text-align:right\">" + totalUnits + "</td></tr>"
-            + "<tr><td style=\"padding:3px 0;color:#777\">Separación</td><td style=\"padding:3px 0;text-align:right\">S/ " + money(order.getDepositAmountPen()) + "</td></tr>"
-            + "<tr><td style=\"padding:3px 0;color:#777\">Resta por pagar</td><td style=\"padding:3px 0;text-align:right\">S/ " + money(order.getRemainingPen()) + "</td></tr>"
+            + (onlyBeauty ? "" : "<tr><td style=\"padding:3px 0;color:#777\">Separación</td><td style=\"padding:3px 0;text-align:right\">S/ " + money(order.getDepositAmountPen()) + "</td></tr>"
+            + "<tr><td style=\"padding:3px 0;color:#777\">Resta por pagar</td><td style=\"padding:3px 0;text-align:right\">S/ " + money(order.getRemainingPen()) + "</td></tr>")
             + "<tr><td style=\"padding:8px 0 0;font-weight:800;font-size:17px\">Total</td><td style=\"padding:8px 0 0;text-align:right;font-weight:800;font-size:17px\">S/ " + money(order.getTotalPen()) + "</td></tr>"
             + "</table>"
-            + "<p style=\"margin-top:18px;font-size:12px;color:#aaa\">Nurevia · notificación automática de separación</p>"
+            + "<p style=\"margin-top:18px;font-size:12px;color:#aaa\">Nurevia · notificación automática" + (onlyBeauty ? "" : " de separación") + "</p>"
             + "</div></div>";
+    }
+
+    private static String detailRow(String label, String html) {
+        return "<tr><td style=\"padding:3px 0;color:#777\">" + label + "</td><td style=\"padding:3px 0;text-align:right\">" + html + "</td></tr>";
     }
 
     private static String money(Double v) {

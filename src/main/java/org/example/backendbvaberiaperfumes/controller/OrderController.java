@@ -61,10 +61,19 @@ public class OrderController {
         boolean adding = existing != null && !existing.isBlank();
         if (adding && publicAccess.isBlocked(http)) return publicAccess.tooMany();
         try {
+            // Reintento del mismo intento de compra (el navegador se quedó sin respuesta): mismo pedido, sin otro correo.
+            java.util.Optional<Order> already = consolidadoService.findByRequestKey(request.getRequestKey());
+            if (already.isPresent()) return ResponseEntity.ok(repeated(already.get(), request));
+
             Order order = consolidadoService.createOrder(request);
             // Notificar por correo cuando el cliente finaliza su pedido.
             emailService.sendNewOrderNotification(order.getId());
             return ResponseEntity.ok(publicAccess.view(order));
+        } catch (ConsolidadoService.DuplicateRequestException | org.springframework.dao.DataIntegrityViolationException e) {
+            // Dos envíos del mismo intento a la vez: el segundo choca con la clave única y recibe el pedido del primero.
+            return consolidadoService.findByRequestKey(request.getRequestKey())
+                    .<ResponseEntity<?>>map(o -> ResponseEntity.ok(repeated(o, request)))
+                    .orElseGet(() -> ResponseEntity.status(500).body(Map.of("message", "Error interno al procesar el pedido.")));
         } catch (NsoBlockedException e) {
             // Perfumes que ya no se venden: el carrito los quita usando unavailableProductIds.
             return ResponseEntity.status(400).body(blockedBody(e));
@@ -76,6 +85,20 @@ public class OrderController {
             // Error general del servidor
             return ResponseEntity.status(500).body(Map.of("message", "Error interno al procesar el pedido."));
         }
+    }
+
+    /** Reintento: el pedido ya guardado + si los datos de entrega cambiaron desde entonces (la web avisa sin recibirlos). */
+    private Object repeated(Order o, OrderRequest r) {
+        boolean lima = "LIMA".equalsIgnoreCase(r.getDeliveryMethod());
+        boolean same = same(o.getClientPhone(), r.getClientPhone()) && same(o.getDeliveryMethod(), r.getDeliveryMethod())
+                && (r.getPayOnDelivery() == null || r.getPayOnDelivery() == o.isPayOnDelivery())
+                && (lima ? same(o.getShippingAddress(), r.getShippingAddress()) : (same(o.getShippingAgency(), r.getShippingAgency()) && same(o.getShippingName(), r.getShippingName())
+                        && same(o.getShippingPhone(), r.getShippingPhone()) && same(o.getShippingDni(), r.getShippingDni())));
+        return publicAccess.viewWith(o, "detailsChanged", !same);
+    }
+
+    private static boolean same(String a, String b) {
+        return a == null || a.replaceAll("\\s+", "").equals(b == null ? "" : b.replaceAll("\\s+", ""));
     }
 
     // Admin: get all orders (con filtros opcionales del ERP)
@@ -208,9 +231,9 @@ public class OrderController {
         if (!"RECHAZADO".equals(status) && !"SEPARADO".equals(status)) {
             return ResponseEntity.badRequest().build();
         }
-        Long consolidadoId = order.getConsolidado().getId();
+        Long consolidadoId = order.getConsolidadoId(); // null: pedido solo de belleza sin consolidado
         orderRepo.delete(order);
-        consolidadoService.recalculateConsolidado(consolidadoId);
+        if (consolidadoId != null) consolidadoService.recalculateConsolidado(consolidadoId);
         return ResponseEntity.ok().build();
     }
 }

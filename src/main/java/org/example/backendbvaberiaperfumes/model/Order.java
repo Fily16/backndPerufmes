@@ -59,6 +59,28 @@ public class Order {
     @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<OrderPromo> promos = new ArrayList<>();
 
+    /** Productos de belleza del pedido. Suman al total; no son perfumes: ni separación, ni stock, ni consolidado. */
+    @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("id")
+    @org.hibernate.annotations.BatchSize(size = 100)
+    private List<OrderBeautyItem> beautyItems = new ArrayList<>();
+
+    /** Clave del último intento de compra que envió el navegador: reintentar no crea otro pedido. */
+    @Column(name = "request_key", unique = true, length = 64)
+    @JsonIgnore
+    private String requestKey;
+
+    /**
+     * Lo confirmó el dueño para belleza en Lima y Callao: los productos y su envío se pagan al recibir. Los perfumes del
+     * mismo pedido siguen con su separación. Vacío en los pedidos de antes (= no).
+     */
+    @Column(name = "pay_on_delivery")
+    private Boolean payOnDelivery;
+
+    /** El envío de la belleza lo paga la tienda. Lo calcula el servidor. Vacío en los pedidos de antes (= no). */
+    @Column(name = "free_shipping")
+    private Boolean freeShipping;
+
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 
@@ -80,8 +102,21 @@ public class Order {
         double promosTotal = promos == null ? 0 : promos.stream()
                 .mapToDouble(p -> p.getSubtotalPen() != null ? p.getSubtotalPen() : 0)
                 .sum();
-        this.totalPen = itemsTotal + promosTotal;
+        this.totalPen = itemsTotal + promosTotal + beautyTotal();
     }
+
+    /** Lo que suman los productos de belleza (0 si no lleva). */
+    public double beautyTotal() {
+        return beautyItems == null ? 0 : beautyItems.stream()
+                .mapToDouble(b -> b.getSubtotalPen() != null ? b.getSubtotalPen() : 0)
+                .sum();
+    }
+
+    public boolean isPayOnDelivery() { return Boolean.TRUE.equals(payOnDelivery); }
+    public void setPayOnDelivery(boolean payOnDelivery) { this.payOnDelivery = payOnDelivery; }
+
+    public boolean isFreeShipping() { return Boolean.TRUE.equals(freeShipping); }
+    public void setFreeShipping(boolean freeShipping) { this.freeShipping = freeShipping; }
 
     // Getters y Setters
     public Long getId() { return id; }
@@ -152,6 +187,11 @@ public class Order {
 
     public List<OrderPromo> getPromos() { return promos; }
     public void setPromos(List<OrderPromo> promos) { this.promos = promos; }
+
+    public List<OrderBeautyItem> getBeautyItems() { return beautyItems; }
+
+    public String getRequestKey() { return requestKey; }
+    public void setRequestKey(String requestKey) { this.requestKey = requestKey; }
 
     public LocalDateTime getCreatedAt() { return createdAt; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }

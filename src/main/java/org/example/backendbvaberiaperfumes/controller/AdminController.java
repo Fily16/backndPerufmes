@@ -183,7 +183,8 @@ public class AdminController {
         long provincia = client.stream().filter(o -> "PROVINCIA".equalsIgnoreCase(o.getDeliveryMethod())).count();
         int units = client.stream().flatMap(o -> o.getItems().stream())
                 .mapToInt(i -> i.getQuantity() == null ? 0 : i.getQuantity()).sum();
-        double revenue = client.stream().mapToDouble(o -> o.getTotalPen() == null ? 0 : o.getTotalPen()).sum();
+        // Ingreso del consolidado: solo perfumes. La belleza de un pedido mixto suma a su total, no a este reporte.
+        double revenue = client.stream().mapToDouble(o -> o.getTotalPen() == null ? 0 : o.getTotalPen() - o.beautyTotal()).sum();
         Map<String, Long> bySeller = client.stream().collect(Collectors.groupingBy(
                 o -> o.getAttendedBy() == null || o.getAttendedBy().isBlank() ? "Sin asignar" : o.getAttendedBy(),
                 Collectors.counting()));
