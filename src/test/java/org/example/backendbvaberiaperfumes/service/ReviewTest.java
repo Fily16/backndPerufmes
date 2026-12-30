@@ -125,6 +125,16 @@ class ReviewTest {
             assertEquals("NO_ENTREGADO", leer(r).get("code").asText());
         }
         for (String s : List.of("PAGADO", "VERIFICADO")) nueva(pedido(s, null));
+        // De tienda, «aceptado» no es cobrado; y al recibir se paga cuando llega.
+        for (boolean alRecibir : new boolean[]{ false, true }) for (String canal : List.of("STOCK", "CONSOLIDADO")) {
+            if (!alRecibir && canal.equals("CONSOLIDADO")) continue;
+            Order o = pedido("VERIFICADO", null);
+            o.setChannel(canal); o.setPayOnDelivery(alRecibir); orders.save(o);
+            assertEquals("NO_ENTREGADO", leer(opinar(opinion(o))).get("code").asText());
+            o.setPaymentStatus("PAGADO"); orders.save(o);
+            nueva(o);
+        }
+        assertEquals(404, opinar(opinion(pedido("PAGADO", null), "orderCode", "OP-\u0000")).getStatus());
     }
 
     @Test
@@ -241,6 +251,7 @@ class ReviewTest {
     void migracion_llevaTodasLasTablas() {
         Set<String> tablas = new TreeSet<>();
         em.getMetamodel().getEntities().forEach(e -> tablas.add(e.getJavaType().getAnnotation(Table.class).name()));
+        tablas.add("order_request_keys"); // lista dentro de Order: no es entidad
         assertEquals(tablas, new TreeSet<>(Arrays.asList((String[]) ReflectionTestUtils.getField(H2ToPostgresMigration.class, "TABLES"))));
     }
 }

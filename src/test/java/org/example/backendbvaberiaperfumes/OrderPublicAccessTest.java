@@ -41,6 +41,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
         "spring.datasource.driver-class-name=org.h2.Driver",
         "spring.jpa.hibernate.ddl-auto=create-drop",
         "app.keep-alive.url=",
+        "ORDERS_MAX_PER_HOUR=50", // aquí se prueban las consultas; el tope de pedidos nuevos va en BeautyOrderTest
         "spring.mail.password=",
         "resend.api.key="
 })

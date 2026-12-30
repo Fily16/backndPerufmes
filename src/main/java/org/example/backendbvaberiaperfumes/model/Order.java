@@ -4,7 +4,9 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 @Entity
 @Table(name = "orders")
@@ -65,10 +67,12 @@ public class Order {
     @org.hibernate.annotations.BatchSize(size = 100)
     private List<OrderBeautyItem> beautyItems = new ArrayList<>();
 
-    /** Clave del último intento de compra que envió el navegador: reintentar no crea otro pedido. */
-    @Column(name = "request_key", unique = true, length = 64)
+    /** Claves de todos los intentos de compra que formaron este pedido: reintentar cualquiera no compra dos veces. */
+    @ElementCollection
+    @CollectionTable(name = "order_request_keys", joinColumns = @JoinColumn(name = "order_id"))
+    @Column(name = "request_key", nullable = false, unique = true, length = 64)
     @JsonIgnore
-    private String requestKey;
+    private Set<String> requestKeys = new HashSet<>();
 
     /**
      * Lo confirmó el dueño para Lima y Callao: la belleza, los perfumes en stock y su envío se pagan al recibir. Los
@@ -190,8 +194,7 @@ public class Order {
 
     public List<OrderBeautyItem> getBeautyItems() { return beautyItems; }
 
-    public String getRequestKey() { return requestKey; }
-    public void setRequestKey(String requestKey) { this.requestKey = requestKey; }
+    public Set<String> getRequestKeys() { return requestKeys; }
 
     public LocalDateTime getCreatedAt() { return createdAt; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }

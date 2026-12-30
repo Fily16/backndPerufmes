@@ -4,6 +4,7 @@ import org.example.backendbvaberiaperfumes.dto.ReviewRequest;
 import org.example.backendbvaberiaperfumes.model.*;
 import org.example.backendbvaberiaperfumes.repository.OrderRepository;
 import org.example.backendbvaberiaperfumes.repository.ReviewRepository;
+import org.example.backendbvaberiaperfumes.util.Phones;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,11 +39,6 @@ public class ReviewService {
 
     public record Published(Double average, int count, Map<Integer, Long> stars, List<PublicReview> reviews) {}
 
-    /**
-     * No hay un estado «entregado» por pedido. Estos son los ultimos: PAGADO (por encargo, pago final hecho) y VERIFICADO
-     * (en stock, aceptado; o pago completo). Un pedido por encargo con saldo pendiente todavia no opina.
-     */
-    private static final Set<String> DONE = Set.of("PAGADO", "VERIFICADO");
     private static final Set<String> HIDE_REASONS = Set.of("INSULTOS", "DATOS_PERSONALES", "NO_ES_DE_LA_COMPRA");
     private static final Set<String> PARTICLES = Set.of("de", "del", "la", "las", "los", "y");
     private static final int MAX_TEXT = 600, MAX_LIST = 100;
@@ -62,12 +58,11 @@ public class ReviewService {
         if (text.length() < 10) throw new InvalidReview("text", "Cuéntanos un poco más: mínimo 10 letras.");
         if (text.length() > MAX_TEXT) throw new InvalidReview("text", "Tu opinión es muy larga: máximo " + MAX_TEXT + " letras.");
         if (clean(r.orderCode()).isEmpty()) throw new InvalidReview("orderCode", "Escribe el código de tu pedido.");
-        String phone = phone(r.phone());
-        if (phone.isEmpty()) throw new InvalidReview("phone", "Escribe el celular con el que compraste.");
+        if (Phones.key(r.phone()).isEmpty()) throw new InvalidReview("phone", "Escribe el celular con el que compraste.");
 
-        Order order = orders.findByOrderCode(r.orderCode().trim().toUpperCase(Locale.ROOT)).orElseThrow(NotYours::new);
-        if (!phone.equals(phone(order.getClientPhone()))) throw new NotYours();
-        if (!DONE.contains(order.getPaymentStatus())) {
+        Order order = orders.findByOrderCode(clean(r.orderCode()).toUpperCase(Locale.ROOT)).orElseThrow(NotYours::new);
+        if (!Phones.same(r.phone(), order.getClientPhone())) throw new NotYours();
+        if (!finished(order)) {
             throw new NotNow("NO_ENTREGADO", "Podrás dejar tu opinión cuando tu pedido esté entregado y pagado.");
         }
 
@@ -108,6 +103,15 @@ public class ReviewService {
         review.setPlace(cut(place(order), 60));
         review.setCreatedAt(Instant.now().truncatedTo(ChronoUnit.MILLIS));
         return repo.saveAndFlush(review);
+    }
+
+    /**
+     * No hay un estado «entregado» por pedido. PAGADO es «cobrado del todo» en los dos canales. VERIFICADO en stock es solo
+     * «aceptado», y por encargo es pago completo, salvo que la belleza se pague al recibir.
+     */
+    private static boolean finished(Order o) {
+        return "PAGADO".equals(o.getPaymentStatus())
+                || "VERIFICADO".equals(o.getPaymentStatus()) && !"STOCK".equals(o.getChannel()) && !o.isPayOnDelivery();
     }
 
     public static NotNow alreadyWritten() {
@@ -192,9 +196,4 @@ public class ReviewService {
     private static String cut(String s, int max) { return s == null || s.length() <= max ? s : s.substring(0, max); }
     /** Un solo parrafo, sin caracteres invisibles. */
     private static String clean(String s) { return s == null ? "" : s.replaceAll("[\\p{Cntrl}\\p{Cf}\\s]+", " ").trim(); }
-    /** Ultimos 9 digitos: con o sin +51 es el mismo celular. */
-    private static String phone(String s) {
-        String d = s == null ? "" : s.replaceAll("\\D", "");
-        return d.length() > 9 ? d.substring(d.length() - 9) : d;
-    }
 }

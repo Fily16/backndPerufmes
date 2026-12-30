@@ -43,15 +43,15 @@ public class H2ToPostgresMigration implements CommandLineRunner {
     /**
      * Orden padre -> hijo para respetar llaves foráneas al insertar.
      * MANTENER ESTA LISTA AL DIA: cada entidad/tabla nueva que deba sobrevivir la migracion se agrega aqui
-     * (si no, sus datos NO se copian). Hoy estan las 30 entidades de model/.
+     * (si no, sus datos NO se copian). Hoy estan las 30 entidades de model/ y order_request_keys (lista dentro de Order).
      * FK reales (JPA): supplier_offers/supplier_constraints -> suppliers (+ products), orders -> consolidados,
-     * order_items/order_promos/order_beauty_items -> orders, promotion_items -> promotions, retail_* -> products,
+     * order_items/order_promos/order_beauty_items/order_request_keys -> orders, promotion_items -> promotions, retail_* -> products,
      * purchase_plan_lines -> purchase_plans. El resto guarda ids sueltos (Long sin FK): el orden solo es prolijo.
      * Una tabla que aun no existe en el H2 de origen se omite al copiar (ver copyTable).
      */
     private static final String[] TABLES = {
             "admins", "app_config", "suppliers", "products", "consolidados", "promotions", "media_images",
-            "supplier_offers", "supplier_constraints", "orders", "order_items", "order_promos", "order_beauty_items", "promotion_items",
+            "supplier_offers", "supplier_constraints", "orders", "order_request_keys", "order_items", "order_promos", "order_beauty_items", "promotion_items",
             "retail_inventory", "retail_sales",
             "import_batches", "match_candidates", "image_cache", "missing_resolution",
             "purchase_plans", "purchase_plan_lines",

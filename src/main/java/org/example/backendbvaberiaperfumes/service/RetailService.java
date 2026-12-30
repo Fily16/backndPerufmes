@@ -52,6 +52,28 @@ public class RetailService {
 
     @Transactional
     public RetailSale registerSale(Long productId, int quantity, double salePricePen, String channel) {
+        return registerSale(productId, quantity, salePricePen, channel, null);
+    }
+
+    /** Unidades que cada producto ya descontó por este pedido. */
+    public Map<Long, Integer> soldByOrder(Long orderId) {
+        Map<Long, Integer> sold = new HashMap<>();
+        if (orderId != null) for (RetailSale s : saleRepo.findByOrderId(orderId)) sold.merge(s.getProduct().getId(), s.getQuantity(), Integer::sum);
+        return sold;
+    }
+
+    /** Pedido rechazado: sus unidades vuelven a la tienda, a su costo, y la venta se borra. Repetirlo no devuelve de más. */
+    @Transactional
+    public void undoSalesOf(Long orderId, String orderCode) {
+        for (RetailSale s : saleRepo.findByOrderId(orderId)) {
+            int q = s.getQuantity();
+            addStock(s.getProduct().getId(), q, s.getCostPen() != null ? s.getCostPen() / q : null, "Devuelto por el pedido rechazado " + orderCode);
+            saleRepo.delete(s);
+        }
+    }
+
+    @Transactional
+    public RetailSale registerSale(Long productId, int quantity, double salePricePen, String channel, Long orderId) {
         Product product = productRepo.findById(productId)
                 .orElseThrow(() -> new RuntimeException("Product not found: " + productId));
 
@@ -82,6 +104,7 @@ public class RetailService {
         sale.setCostPen(totalCost);
         sale.setProfitPen((salePricePen * quantity) - totalCost);
         sale.setChannel(channel != null ? channel : "WHATSAPP");
+        sale.setOrderId(orderId);
         return saleRepo.save(sale);
     }
 

@@ -3,6 +3,7 @@ package org.example.backendbvaberiaperfumes.service;
 import org.example.backendbvaberiaperfumes.dto.*;
 import org.example.backendbvaberiaperfumes.model.*;
 import org.example.backendbvaberiaperfumes.repository.*;
+import org.example.backendbvaberiaperfumes.util.Phones;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -231,6 +232,8 @@ public class ConsolidadoService {
     @Transactional
     public Order createOrder(OrderRequest request) {
         Order order;
+        OrderRequestCheck.texts(request);
+        OrderRequestCheck.lines(request);
 
         // 0. Resolver el canal PRIMERO: el gating del consolidado solo aplica a pedidos
         //    por encargo (CONSOLIDADO). Los de STOCK/promos nunca dependen del plazo.
@@ -245,18 +248,16 @@ public class ConsolidadoService {
         if (onlyBeauty) channel = "STOCK";
 
         String requestKey = cleanRequestKey(request.getRequestKey());
+        boolean accepted = false; // ya estaba aceptado antes de sumarle
 
         // 1. ¿Agregar a un pedido existente?
         if (request.getExistingOrderCode() != null && !request.getExistingOrderCode().trim().isEmpty()) {
-            if (requestKey != null && orderRepo.claimRequestKey(request.getExistingOrderCode().trim(), requestKey) == 0
-                    && orderRepo.findByRequestKey(requestKey).isPresent()) {
-                throw new DuplicateRequestException();
-            }
-            order = orderRepo.findByOrderCode(request.getExistingOrderCode().trim())
+            order = orderRepo.findByOrderCodeForUpdate(request.getExistingOrderCode().trim())
                     .orElseThrow(() -> new IllegalArgumentException("El código de pedido ingresado no existe."));
+            // Con el pedido ya tomado: si el mismo intento entró mientras esperaba, aquí se ve.
+            if (requestKey != null && orderRepo.findByRequestKey(requestKey).isPresent()) throw new DuplicateRequestException();
 
-            if (!order.getClientPhone().replaceAll("\\s+", "").equals(
-                    request.getClientPhone().replaceAll("\\s+", ""))) {
+            if (!Phones.same(order.getClientPhone(), request.getClientPhone())) {
                 throw new IllegalArgumentException("El celular debe coincidir con el pedido original.");
             }
 
@@ -290,13 +291,18 @@ public class ConsolidadoService {
                 throw new IllegalArgumentException("El consolidado de este pedido ya fue cerrado.");
             }
 
+            accepted = !Set.of("PENDIENTE_SEPARACION", "RECHAZADO").contains(order.getPaymentStatus());
             String oldYape = order.getYapeReference() != null ? order.getYapeReference() : "Sin Voucher";
             String newYape = request.getYapeReference() != null ? request.getYapeReference() : "Sin Voucher";
-            if (!onlyBeauty) order.setYapeReference(oldYape + " | " + newYape);
+            if (!onlyBeauty) {
+                String both = oldYape + " | " + newYape; // al sumar muchas veces se queda lo último: la columna es de 255
+                order.setYapeReference(both.length() > 255 ? both.substring(both.length() - 255) : both);
+            }
             order.setPaymentStatus("PENDIENTE_SEPARACION");
 
         } else {
             // 2. Pedido totalmente nuevo
+            OrderRequestCheck.mobile(request.getClientPhone());
             Consolidado anchor;
             if ("CONSOLIDADO".equals(channel)) {
                 // Por encargo: exige consolidado ABIERTO con plazo vigente (fuente de verdad).
@@ -316,23 +322,17 @@ public class ConsolidadoService {
             order = new Order();
             order.setConsolidado(anchor);
             order.setClientName(request.getClientName());
-            order.setClientPhone(request.getClientPhone());
+            order.setClientPhone(request.getClientPhone().trim());
             order.setYapeReference(request.getYapeReference());
             order.setPaymentStatus("PENDIENTE_SEPARACION");
 
             // Inicializar la lista si es nuevo
             order.setItems(new ArrayList<>());
-            order.setRequestKey(requestKey);
         }
+        if (requestKey != null) order.getRequestKeys().add(requestKey);
 
         // 3. Actualizar datos de envío si el cliente los cambió o los llenó por primera vez
-        if (request.getDeliveryMethod() != null) order.setDeliveryMethod(request.getDeliveryMethod());
-        if (request.getShippingName() != null) order.setShippingName(request.getShippingName());
-        if (request.getShippingDni() != null) order.setShippingDni(request.getShippingDni());
-        if (request.getShippingPhone() != null) order.setShippingPhone(request.getShippingPhone());
-        if (request.getShippingAddress() != null) order.setShippingAddress(request.getShippingAddress());
-        if (request.getShippingDepartment() != null) order.setShippingDepartment(request.getShippingDepartment());
-        if (request.getShippingAgency() != null) order.setShippingAgency(request.getShippingAgency());
+        updateDelivery(order, request);
 
         order.setChannel(channel);
 
@@ -343,11 +343,15 @@ public class ConsolidadoService {
         List<OrderRequest.OrderItemRequest> itemReqs = request.getItems() != null
                 ? request.getItems() : new ArrayList<>();
         java.util.Map<Long, Product> itemProducts = new LinkedHashMap<>();
+        // El mismo perfume en varios renglones es uno solo: el stock se compara con la suma.
+        java.util.Map<Long, Integer> asked = new LinkedHashMap<>();
         for (OrderRequest.OrderItemRequest itemReq : itemReqs) {
             Product product = productRepo.findById(itemReq.getProductId())
-                    .orElseThrow(() -> new RuntimeException("Product not found: " + itemReq.getProductId()));
+                    .orElseThrow(() -> new IllegalArgumentException("Uno de los perfumes ya no está a la venta. Actualiza la página y revisa tu bolsa."));
             itemProducts.putIfAbsent(product.getId(), product);
+            OrderRequestCheck.total(asked.merge(product.getId(), itemReq.getQuantity(), Integer::sum));
         }
+        java.util.Map<Long, Integer> sold = retailService.soldByOrder(order.getId());
 
         // Gate NSO: se revisan TODOS los perfumes del pedido de una vez (items + perfumes del catalogo dentro de
         // las promos) para que el error liste todos los no disponibles, no solo el primero. Gate apagado: no-op.
@@ -357,10 +361,10 @@ public class ConsolidadoService {
             nsoGate.assertPurchasable(toCheck);
         }
 
-        for (OrderRequest.OrderItemRequest itemReq : itemReqs) {
-            Product product = itemProducts.get(itemReq.getProductId());
-
-            newUnitsAdded += itemReq.getQuantity();
+        for (Map.Entry<Long, Integer> line : asked.entrySet()) {
+            Product product = itemProducts.get(line.getKey());
+            int quantity = line.getValue();
+            newUnitsAdded += quantity;
 
             // Buscar si el perfume ya estaba en la orden
             OrderItem existingItem = null;
@@ -374,10 +378,13 @@ public class ConsolidadoService {
             }
 
             // Precio por CANAL (el backend manda, no el cliente).
-            double unitPrice = backendUnitPrice(product, channel, itemReq.getQuantity(), retailStock);
+            // Lo que el pedido ya tenía y aún no descontó también sale del mismo stock (aceptado y sin ventas anotadas: es de antes, ya salió).
+            int waiting = existingItem == null || accepted && sold.isEmpty() ? 0 : Math.max(0, existingItem.getQuantity() - sold.getOrDefault(product.getId(), 0));
+            double unitPrice = backendUnitPrice(product, channel, quantity + waiting, retailStock);
 
             if (existingItem != null) {
-                existingItem.setQuantity(existingItem.getQuantity() + itemReq.getQuantity());
+                OrderRequestCheck.total(existingItem.getQuantity() + quantity);
+                existingItem.setQuantity(existingItem.getQuantity() + quantity);
                 existingItem.setUnitPricePen(unitPrice);
                 snapshotCost(existingItem, product); // el precio se actualizo: el costo tambien
                 existingItem.calculateSubtotal();
@@ -385,7 +392,7 @@ public class ConsolidadoService {
                 OrderItem item = new OrderItem();
                 item.setOrder(order);
                 item.setProduct(product);
-                item.setQuantity(itemReq.getQuantity());
+                item.setQuantity(quantity);
                 item.setUnitPricePen(unitPrice);
                 snapshotCost(item, product);
                 item.calculateSubtotal();
@@ -395,13 +402,18 @@ public class ConsolidadoService {
 
         // 4b. Agregar promociones (packs). Stock propio de la promo, independiente del retail.
         if (hasPromos) {
+            java.util.Map<Long, Integer> packs = new LinkedHashMap<>();
             for (OrderRequest.PromoLineRequest pl : request.getPromotions()) {
-                if (pl.getPromotionId() == null) continue;
-                Promotion promo = promotionRepo.findById(pl.getPromotionId())
+                OrderRequestCheck.total(packs.merge(pl.getPromotionId(), pl.getQuantity(), Integer::sum));
+            }
+            for (Map.Entry<Long, Integer> pack : packs.entrySet()) {
+                Promotion promo = promotionRepo.findById(pack.getKey())
                         .orElseThrow(() -> new IllegalArgumentException("La promoción seleccionada ya no existe."));
-                int qty = pl.getQuantity() != null && pl.getQuantity() > 0 ? pl.getQuantity() : 1;
+                int qty = pack.getValue();
+                int waiting = accepted ? 0 : order.getPromos().stream().filter(x -> promo.getId().equals(x.getPromotionId()))
+                        .mapToInt(x -> x.getQuantity() - x.getStockTaken()).sum();
                 if (!Boolean.TRUE.equals(promo.getActive())
-                        || promo.getStockQty() == null || promo.getStockQty() < qty) {
+                        || promo.getStockQty() == null || promo.getStockQty() < qty + waiting) {
                     throw new IllegalArgumentException("La promoción \"" + promo.getName() + "\" ya no tiene stock suficiente.");
                 }
                 OrderPromo op = new OrderPromo();
@@ -447,8 +459,36 @@ public class ConsolidadoService {
             recalculateConsolidadoOf(saved);
         }
 
+        orderRepo.flush(); // una clave repetida choca aquí y no al cerrar la transacción
         return saved;
     }
+
+    /**
+     * Datos de entrega de un pedido nuevo o al sumarle. Al sumar, lo vacío no borra lo guardado: la web publicada manda
+     * «LIMA» y todo en blanco aunque el pedido vaya a provincia. Cambiar de verdad de forma de entrega trae sus datos.
+     */
+    private static void updateDelivery(Order order, OrderRequest r) {
+        boolean blank = java.util.stream.Stream.of(r.getShippingName(), r.getShippingDni(), r.getShippingPhone(), r.getShippingAddress(),
+                r.getShippingDepartment(), r.getShippingAgency()).allMatch(ConsolidadoService::isBlank);
+        boolean had = !java.util.stream.Stream.of(order.getShippingName(), order.getShippingDni(), order.getShippingPhone(), order.getShippingAddress(),
+                order.getShippingDepartment(), order.getShippingAgency()).allMatch(ConsolidadoService::isBlank);
+        if (blank && had) return;
+        String method = isBlank(r.getDeliveryMethod()) ? order.getDeliveryMethod() : r.getDeliveryMethod();
+        boolean other = order.getDeliveryMethod() != null && !order.getDeliveryMethod().equalsIgnoreCase(method);
+        order.setDeliveryMethod(method);
+        order.setShippingName(kept(order.getShippingName(), r.getShippingName(), other));
+        order.setShippingDni(kept(order.getShippingDni(), r.getShippingDni(), other));
+        order.setShippingPhone(kept(order.getShippingPhone(), r.getShippingPhone(), other));
+        order.setShippingAddress(kept(order.getShippingAddress(), r.getShippingAddress(), other));
+        order.setShippingDepartment(kept(order.getShippingDepartment(), r.getShippingDepartment(), other));
+        order.setShippingAgency(kept(order.getShippingAgency(), r.getShippingAgency(), other));
+    }
+
+    private static String kept(String saved, String sent, boolean otherMethod) {
+        return sent == null || isBlank(sent) && !otherMethod && !isBlank(saved) ? saved : sent;
+    }
+
+    private static boolean isBlank(String s) { return s == null || s.isBlank(); }
 
     /** Un pedido solo de belleza puede no tener consolidado: entonces no hay nada que recalcular. */
     private void recalculateConsolidadoOf(Order order) {
@@ -492,34 +532,16 @@ public class ConsolidadoService {
 
     @Transactional
     public Order verifyDeposit(Long orderId, String yapeReference) {
-        Order order = orderRepo.findById(orderId)
+        Order order = orderRepo.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new RuntimeException("Order not found: " + orderId));
-        boolean wasPending = "PENDIENTE_SEPARACION".equals(order.getPaymentStatus());
 
         // Pedido de STOCK: aceptar = venta inmediata. Pasa a VERIFICADO, descuenta el
         // stock de tienda y registra la ganancia (precio venta − costo). No es del consolidado.
         if ("STOCK".equals(order.getChannel())) {
+            takeStock(order);
             order.setPaymentStatus("VERIFICADO");
             if (yapeReference != null && !yapeReference.isBlank()) order.setYapeReference(yapeReference);
-            Order saved = orderRepo.save(order);
-            if (wasPending) {
-                for (OrderItem it : order.getItems()) {
-                    try {
-                        retailService.registerSale(it.getProduct().getId(), it.getQuantity(),
-                                it.getUnitPricePen() != null ? it.getUnitPricePen() : 0, "TIENDA");
-                    } catch (Exception ignored) { /* sin stock suficiente: no bloquear la aceptación */ }
-                }
-                // Promociones: descontar el stock propio del pack (independiente del retail).
-                for (OrderPromo op : order.getPromos()) {
-                    if (op.getPromotionId() == null) continue;
-                    promotionRepo.findById(op.getPromotionId()).ifPresent(promo -> {
-                        int current = promo.getStockQty() != null ? promo.getStockQty() : 0;
-                        promo.setStockQty(Math.max(0, current - op.getQuantity()));
-                        promotionRepo.save(promo);
-                    });
-                }
-            }
-            return saved;
+            return orderRepo.save(order);
         }
 
         order.setPaymentStatus("SEPARADO");
@@ -529,12 +551,52 @@ public class ConsolidadoService {
         return saved;
     }
 
+    /** Descuenta lo que el pedido de STOCK aún no descontó. Ya aceptado: nada (si se le suma algo, vuelve a pendiente). */
+    private void takeStock(Order order) {
+        if (!Set.of("PENDIENTE_SEPARACION", "RECHAZADO").contains(order.getPaymentStatus())) return;
+        Map<Long, Integer> sold = retailService.soldByOrder(order.getId());
+        for (OrderItem it : order.getItems()) {
+            int left = it.getQuantity() - sold.getOrDefault(it.getProduct().getId(), 0);
+            if (left <= 0) continue;
+            try {
+                retailService.registerSale(it.getProduct().getId(), left,
+                        it.getUnitPricePen() != null ? it.getUnitPricePen() : 0, "TIENDA", order.getId());
+            } catch (Exception ignored) { /* sin stock suficiente: no bloquear la aceptación */ }
+        }
+        // Promociones: descontar el stock propio del pack (independiente del retail).
+        for (OrderPromo op : order.getPromos()) {
+            if (op.getPromotionId() == null) continue;
+            promotionRepo.findById(op.getPromotionId()).ifPresent(promo -> {
+                int current = promo.getStockQty() != null ? promo.getStockQty() : 0;
+                int take = Math.min(current, op.getQuantity() - op.getStockTaken());
+                if (take <= 0) return;
+                promo.setStockQty(current - take);
+                promotionRepo.save(promo);
+                op.setStockTaken(op.getStockTaken() + take);
+            });
+        }
+    }
+
+    /** Pedido de STOCK rechazado: vuelve lo que descontó y se borra su venta. */
+    private void giveStockBack(Order order) {
+        retailService.undoSalesOf(order.getId(), order.getOrderCode());
+        for (OrderPromo op : order.getPromos()) {
+            if (op.getPromotionId() == null || op.getStockTaken() == 0) continue;
+            promotionRepo.findById(op.getPromotionId()).ifPresent(promo -> {
+                promo.setStockQty((promo.getStockQty() != null ? promo.getStockQty() : 0) + op.getStockTaken());
+                promotionRepo.save(promo);
+            });
+            op.setStockTaken(0);
+        }
+    }
+
     @Transactional
     public Order verifyRestPayment(Long orderId, String yapeReference) {
-        Order order = orderRepo.findById(orderId)
+        Order order = orderRepo.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new RuntimeException("Order not found: " + orderId));
+        if ("STOCK".equals(order.getChannel())) takeStock(order);
         order.setPaymentStatus("PAGADO");
-        order.setYapeReference(yapeReference);
+        if (!isBlank(yapeReference)) order.setYapeReference(yapeReference);
         Order saved = orderRepo.save(order);
         recalculateConsolidadoOf(order);
         return saved;
@@ -542,8 +604,9 @@ public class ConsolidadoService {
 
     @Transactional
     public Order verifyPayment(Long orderId, String yapeReference) {
-        Order order = orderRepo.findById(orderId)
+        Order order = orderRepo.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new RuntimeException("Order not found: " + orderId));
+        if ("STOCK".equals(order.getChannel())) takeStock(order);
         order.setPaymentStatus("VERIFICADO");
         order.setYapeReference(yapeReference);
         Order saved = orderRepo.save(order);
@@ -553,8 +616,9 @@ public class ConsolidadoService {
 
     @Transactional
     public Order rejectPayment(Long orderId) {
-        Order order = orderRepo.findById(orderId)
+        Order order = orderRepo.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new RuntimeException("Order not found: " + orderId));
+        if ("STOCK".equals(order.getChannel())) giveStockBack(order);
         order.setPaymentStatus("RECHAZADO");
         Order saved = orderRepo.save(order);
         recalculateConsolidadoOf(order);
@@ -684,12 +748,11 @@ public class ConsolidadoService {
     @Transactional
     public Order editOrderByClient(String orderCode, String clientPhone,
                                    List<OrderRequest.OrderItemRequest> newItems) {
-        Order order = orderRepo.findByOrderCode(orderCode.trim())
+        OrderRequestCheck.items(newItems);
+        Order order = orderRepo.findByOrderCodeForUpdate(orderCode.trim())
                 .orElseThrow(() -> new IllegalArgumentException("El código de pedido no existe."));
 
-        String storedPhone = order.getClientPhone().replaceAll("\\s+", "");
-        String inputPhone = clientPhone.replaceAll("\\s+", "");
-        if (!storedPhone.equals(inputPhone)) {
+        if (!Phones.same(order.getClientPhone(), clientPhone)) {
             throw new IllegalArgumentException("El celular no coincide con el pedido.");
         }
 
@@ -720,11 +783,14 @@ public class ConsolidadoService {
         java.util.Map<Long, Integer> requestedQty = new LinkedHashMap<>();
         List<OrderRequest.OrderItemRequest> reqItems = newItems != null ? newItems : new ArrayList<>();
         for (OrderRequest.OrderItemRequest itemReq : reqItems) {
-            if (itemReq.getProductId() == null || itemReq.getQuantity() == null || itemReq.getQuantity() <= 0) continue;
-            requestedQty.merge(itemReq.getProductId(), itemReq.getQuantity(), Integer::sum);
+            OrderRequestCheck.total(requestedQty.merge(itemReq.getProductId(), itemReq.getQuantity(), Integer::sum));
+        }
+        if (requestedQty.isEmpty() && order.getPromos().isEmpty() && order.getBeautyItems().isEmpty()) {
+            throw new IllegalArgumentException("El pedido debe tener al menos un producto.");
         }
         java.util.Map<Long, Integer> retailStock = "STOCK".equals(channel)
                 ? retailService.getStockByProduct() : java.util.Map.of();
+        java.util.Map<Long, Integer> sold = retailService.soldByOrder(order.getId());
 
         // Gate NSO (antes de tocar nada): un perfume que ya no se puede importar se puede mantener o bajar, pero
         // no subir ni agregar. Se juntan TODOS los bloqueados para avisar de una sola vez. Gate apagado: no-op.
@@ -755,7 +821,8 @@ public class ConsolidadoService {
                 int oldQty = previous.getQuantity() != null ? previous.getQuantity() : 0;
                 if ("STOCK".equals(channel) && qty > oldQty) {
                     Integer stockQty = retailStock.get(productId);
-                    if (stockQty == null || stockQty < qty) {
+                    // Lo que este pedido ya descontó no se vuelve a pedir.
+                    if (stockQty == null || stockQty < qty - sold.getOrDefault(productId, 0)) {
                         Product p = previous.getProduct();
                         throw new IllegalArgumentException("No hay stock suficiente de " + p.getBrand() + " " + p.getName() + ".");
                     }
@@ -770,12 +837,12 @@ public class ConsolidadoService {
                 resultItems.add(previous);
             } else {
                 Product product = productRepo.findById(productId)
-                        .orElseThrow(() -> new RuntimeException("Product not found: " + productId));
+                        .orElseThrow(() -> new IllegalArgumentException("Uno de los perfumes ya no está a la venta. Actualiza la página."));
                 OrderItem item = new OrderItem();
                 item.setOrder(order);
                 item.setProduct(product);
                 item.setQuantity(qty);
-                item.setUnitPricePen(backendUnitPrice(product, channel, qty, retailStock));
+                item.setUnitPricePen(backendUnitPrice(product, channel, qty - sold.getOrDefault(productId, 0), retailStock));
                 snapshotCost(item, product);
                 item.calculateSubtotal();
                 resultItems.add(item);

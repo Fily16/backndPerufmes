@@ -40,7 +40,15 @@ public class OrderPromo {
     @Column(name = "profit_pen")
     private Double profitPen;
 
+    /** Packs que este renglón ya descontó del stock de la promoción (null = ninguno). */
+    @Column(name = "stock_taken")
+    @JsonIgnore
+    private Integer stockTaken;
+
     public OrderPromo() {}
+
+    public int getStockTaken() { return stockTaken != null ? stockTaken : 0; }
+    public void setStockTaken(int stockTaken) { this.stockTaken = stockTaken; }
 
     public void calculateSubtotal() {
         if (unitPricePen != null && quantity != null) {

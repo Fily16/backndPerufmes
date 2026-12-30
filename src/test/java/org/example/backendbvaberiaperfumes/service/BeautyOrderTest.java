@@ -528,6 +528,215 @@ class BeautyOrderTest {
         return email.buildHtml(orderRepo.findById(id).orElseThrow(), itemRepo.findByOrderId(id), beautyRepo.findByOrderIdOrderById(id));
     }
 
+    // ============================ revisión independiente ============================
+
+    private String mensaje(MockHttpServletRequestBuilder rb, Object cuerpo) throws Exception {
+        MockHttpServletResponse r = llamar(rb, cuerpo);
+        assertEquals(400, r.getStatus(), r.getContentAsString(StandardCharsets.UTF_8));
+        return leer(r).get("message").asText();
+    }
+    private Map<String, Object> renglon(Object id, Object n) { Map<String, Object> m = new HashMap<>(); m.put("productId", id); m.put("quantity", n); return m; }
+    private Map<String, Object> pack(Object id, Object n) { Map<String, Object> m = new HashMap<>(); m.put("promotionId", id); m.put("quantity", n); return m; }
+    private Promotion promo(int stock) {
+        Promotion x = new Promotion();
+        x.setName("Pack prueba"); x.setPricePen(100.0); x.setStockQty(stock); x.setActive(true);
+        return promoRepo.save(x);
+    }
+    private int enTienda(Product p) { return retail.getStockByProduct().getOrDefault(p.getId(), 0); }
+    private static final String GANANCIA = "select sum(profit_pen) from retail_sales where product_id = ?";
+    private double enSoles(String sql, Product p) { Double d = jdbc.queryForObject(sql, Double.class, p.getId()); return d == null ? 0 : d; }
+    private long ventas(JsonNode o) { return jdbc.queryForObject("select count(*) from retail_sales where order_id = ?", Long.class, o.get("id").asLong()); }
+
+    @Test
+    void cantidades_deUnoParaArriba_alCrearSumarYEditar() throws Exception {
+        abrir();
+        Product p = perfume();
+        retail.addStock(p.getId(), 10, 50.0, "prueba");
+        Promotion x = promo(5);
+        for (String canal : List.of("STOCK", "CONSOLIDADO")) {
+            String code = crear(conPerfume(pedido(null), p, 2, canal)).get("orderCode").asText();
+            for (Object n : new Object[]{ 0, -1, null, 1001, Integer.MIN_VALUE }) {
+                Map<String, Object> m = con(con(pedido(null), "channel", canal), "items", List.of(renglon(p.getId(), n)));
+                rechazo(m);
+                rechazo(con(m, "existingOrderCode", code));
+                mensaje(put("/api/orders/edit-by-client"), m);
+                m = con(con(pedido(belleza(SOL, 1)), "channel", canal), "promotions", List.of(pack(x.getId(), n)));
+                rechazo(m);
+                rechazo(con(m, "existingOrderCode", code));
+                rechazo(pedido(belleza(SOL, 1, RELIEF, n)));
+            }
+            // Sin nada, o con un renglón que no dice qué es.
+            for (Object items : new Object[]{ List.of(), null, List.of(renglon(null, 1)), List.of(renglon(99999999L, 1)), Collections.singletonList(null) }) {
+                Map<String, Object> m = con(con(pedido(null), "channel", canal), "items", items);
+                rechazo(m);
+                rechazo(con(m, "existingOrderCode", code));
+                mensaje(put("/api/orders/edit-by-client"), m);
+            }
+            mensaje(post("/api/orders"), con(con(pedido(null), "channel", canal), "items", List.of(renglon(p.getId(), 99999999999L))));
+            assertEquals(canal.equals("STOCK") ? 360 : 300, orderRepo.findByOrderCode(code).orElseThrow().getTotalPen(), "ningún rechazo tocó el pedido");
+        }
+        // Quitar todos los perfumes de un pedido con belleza sigue permitido.
+        JsonNode mixto = crear(conPerfume(pedido(belleza(SOL, 1)), p, 2, "CONSOLIDADO"));
+        MockHttpServletResponse r = llamar(put("/api/orders/edit-by-client"), con(pedido(null), "existingOrderCode", mixto.get("orderCode").asText()));
+        assertEquals(64, leer(r).get("totalPen").asDouble());
+    }
+
+    @Test
+    void stock_seComparaConLaSumaDeLosRenglones() throws Exception {
+        abrir();
+        Product p = perfume();
+        retail.addStock(p.getId(), 3, 50.0, "prueba");
+        Promotion x = promo(3);
+        Map<String, Object> base = con(pedido(null), "channel", "STOCK");
+        assertTrue(rechazo(con(new HashMap<>(base), "items", List.of(renglon(p.getId(), 2), renglon(p.getId(), 2)))).contains("No hay stock suficiente"));
+        rechazo(con(new HashMap<>(base), "promotions", List.of(pack(x.getId(), 2), pack(x.getId(), 2))));
+        JsonNode o = crear(con(con(new HashMap<>(base), "items", List.of(renglon(p.getId(), 1), renglon(p.getId(), 1))), "promotions", List.of(pack(x.getId(), 1), pack(x.getId(), 1))));
+        assertEquals(List.of(1, 560.0), List.of(o.get("items").size(), o.get("totalPen").asDouble()));
+        // Al sumar cuenta también lo que el pedido ya tenía apartado.
+        String code = o.get("orderCode").asText();
+        rechazo(con(conPerfume(pedido(null), p, 2, "STOCK"), "existingOrderCode", code));
+        rechazo(con(con(new HashMap<>(base), "promotions", List.of(pack(x.getId(), 2))), "existingOrderCode", code));
+        assertEquals(840, crear(con(con(conPerfume(pedido(null), p, 1, "STOCK"), "promotions", List.of(pack(x.getId(), 1))), "existingOrderCode", code)).get("totalPen").asDouble());
+        // Aceptado: ya salió de la tienda, no se cuenta dos veces.
+        consolidados.verifyDeposit(o.get("id").asLong(), "");
+        assertEquals(List.of(0, 0), List.of(enTienda(p), promoRepo.findById(x.getId()).orElseThrow().getStockQty()));
+        retail.addStock(p.getId(), 1, 50.0, "prueba");
+        assertEquals(1020, crear(con(conPerfume(pedido(null), p, 1, "STOCK"), "existingOrderCode", code)).get("totalPen").asDouble());
+        consolidados.verifyDeposit(o.get("id").asLong(), "");
+        assertEquals(List.of(0, 2L), List.of(enTienda(p), ventas(o)), "al volver a aceptar solo descuenta lo nuevo");
+    }
+
+    @Test
+    void rechazarUnAceptado_devuelveStockYVenta_unaSolaVez() throws Exception {
+        abrir();
+        Product p = perfume();
+        retail.addStock(p.getId(), 1, 50.0, "lote 1");
+        retail.addStock(p.getId(), 4, 80.0, "lote 2");
+        Promotion x = promo(5);
+        double valor = enSoles("select sum(quantity * cost_per_unit_pen) from retail_inventory where product_id = ?", p), ganancia = enSoles(GANANCIA, p);
+        JsonNode o = crear(con(conPerfume(pedido(null), p, 3, "STOCK"), "promotions", List.of(pack(x.getId(), 2))));
+        Long id = o.get("id").asLong();
+        String auth = admin();
+        for (int vuelta = 0; vuelta < 2; vuelta++) {
+            for (int i = 0; i < 2; i++) consolidados.verifyDeposit(id, "");
+            assertEquals(List.of(2, 3, 1L), List.of(enTienda(p), promoRepo.findById(x.getId()).orElseThrow().getStockQty(), ventas(o)));
+            for (int i = 0; i < 2; i++) assertEquals(200, llamar(put("/api/orders/" + id + "/reject").header("Authorization", auth), null).getStatus());
+            assertEquals(List.of(5, 5, 0L), List.of(enTienda(p), promoRepo.findById(x.getId()).orElseThrow().getStockQty(), ventas(o)));
+            assertEquals(valor, enSoles("select sum(quantity * cost_per_unit_pen) from retail_inventory where product_id = ?", p), 0.02, "vuelve a su costo");
+            assertEquals(ganancia, enSoles(GANANCIA, p));
+        }
+        // Rechazar uno que nunca se aceptó no devuelve nada; cobrarlo de frente sí descuenta.
+        JsonNode otro = crear(conPerfume(pedido(null), p, 1, "STOCK"));
+        consolidados.rejectPayment(otro.get("id").asLong());
+        assertEquals(5, enTienda(p));
+        consolidados.verifyRestPayment(otro.get("id").asLong(), "");
+        assertEquals(List.of(4, "PAGADO"), List.of(enTienda(p), enBase(otro).getPaymentStatus()));
+        consolidados.verifyRestPayment(otro.get("id").asLong(), "");
+        assertEquals(4, enTienda(p));
+    }
+
+    @Test
+    void celular_peruano_ySeReconoceComoSeaQueLoEscriba() throws Exception {
+        abrir();
+        for (String malo : List.of("999", "812345678", "9123456789", "+54 911222333", "Miraflores")) assertTrue(rechazo(con(pedido(belleza(SOL, 1)), "clientPhone", malo)).contains("celular"), malo);
+        String code = null;
+        for (String bueno : List.of("955444333", " 955 444 333 ", "+51 955 444 333", "51955444333", "+51-955-444-333")) {
+            JsonNode o = crear(con(pedido(belleza(SOL, 1)), "clientPhone", bueno));
+            assertEquals(bueno.trim(), enBase(o).getClientPhone(), "se guarda como lo escribió: la web publicada lo compara entero");
+            code = o.get("orderCode").asText();
+        }
+        assertEquals(128, crear(con(con(pedido(belleza(SOL, 1)), "clientPhone", "955 444 333"), "existingOrderCode", code)).get("totalPen").asDouble());
+        rechazo(con(con(pedido(belleza(SOL, 1)), "clientPhone", "955444334"), "existingOrderCode", code));
+    }
+
+    @Test
+    void limiteDePedidosNuevosPorConexion_reintentosYSumasNoCuentan() throws Exception {
+        abrir();
+        Map<String, Object> m = con(pedido(belleza(SOL, 1)), "requestKey", UUID.randomUUID().toString());
+        String code = crear(m).get("orderCode").asText();
+        for (int i = 0; i < 12; i++) { crear(m); rechazo(pedido(belleza(SOL, 0))); }
+        for (int i = 0; i < 9; i++) crear(pedido(belleza(SOL, 1)));
+        MockHttpServletResponse r = llamar(post("/api/orders").header("X-Forwarded-For", "198.51.100.7"), pedido(belleza(SOL, 1)));
+        assertEquals(429, r.getStatus());
+        assertTrue(leer(r).get("message").asText().contains("WhatsApp"));
+        assertEquals(10, orderRepo.count());
+        crear(m);
+        crear(con(pedido(belleza(SOL, 1)), "existingOrderCode", code));
+        assertEquals(200, llamar(post("/api/orders").header("Authorization", admin()), pedido(belleza(SOL, 1))).getStatus(), "el panel no tiene tope");
+        origen = "203.0.113.252";
+        crear(pedido(belleza(SOL, 1)));
+    }
+
+    @Test
+    void sumasALaVez_totalYRenglonesCuadran() throws Exception {
+        abrir();
+        Product p = perfume();
+        JsonNode o = crear(conPerfume(pedido(belleza(SOL, 1)), p, 1, "CONSOLIDADO"));
+        Map<String, Object> suma = con(conPerfume(pedido(belleza(SOL, 1)), p, 1, "CONSOLIDADO"), "existingOrderCode", o.get("orderCode").asText());
+        ExecutorService hilos = Executors.newFixedThreadPool(8);
+        try {
+            Callable<Integer> tarea = () -> llamar(post("/api/orders"), suma).getStatus();
+            for (Future<Integer> f : hilos.invokeAll(Collections.nCopies(12, tarea))) assertEquals(200, f.get());
+        } finally { hilos.shutdown(); }
+        JsonNode fin = porCodigo(o);
+        assertEquals(List.of(1, 13, 1, 13), List.of(fin.get("items").size(), fin.at("/items/0/quantity").asInt(), fin.get("beautyItems").size(), fin.at("/beautyItems/0/quantity").asInt()));
+        assertEquals(13 * 150 + fin.at("/beautyItems/0/subtotalPen").asDouble(), fin.get("totalPen").asDouble());
+        assertEquals(fin.get("totalPen").asDouble(), fin.get("depositAmountPen").asDouble() + fin.get("remainingPen").asDouble());
+    }
+
+    @Test
+    void reintentoDeUnIntentoAnterior_noDuplica() throws Exception {
+        abrir();
+        Map<String, Object> a = con(pedido(belleza(SOL, 1)), "requestKey", UUID.randomUUID().toString());
+        String code = crear(a).get("orderCode").asText();
+        List<Map<String, Object>> sumas = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            sumas.add(con(con(pedido(belleza(SOL, 1)), "requestKey", UUID.randomUUID().toString()), "existingOrderCode", code));
+            crear(sumas.get(i));
+        }
+        for (Map<String, Object> m : List.of(a, sumas.get(0), sumas.get(1), sumas.get(2))) assertEquals(List.of(code, 256.0), List.of(crear(m).get("orderCode").asText(), crear(m).get("totalPen").asDouble()));
+        assertEquals(1, orderRepo.count());
+    }
+
+    /** La web publicada, al sumar, manda «LIMA» y los datos en blanco aunque el pedido vaya a provincia. */
+    @Test
+    void sumarSinDatosDeEnvio_conservaLosGuardados() throws Exception {
+        abrir();
+        JsonNode o = crear(pedido(belleza(SOL, 1)));
+        String code = o.get("orderCode").asText();
+        Map<String, Object> vacio = con(con(pedido(belleza(SOL, 1)), "existingOrderCode", code), "deliveryMethod", "LIMA");
+        for (String k : List.of("shippingName", "shippingDni", "shippingPhone", "shippingAddress", "shippingDepartment", "shippingAgency")) vacio.put(k, "");
+        crear(vacio);
+        Order x = enBase(o);
+        assertEquals(List.of("SHALOM", "Beto Prueba", "00000001", "911222333", "Cusco", "Agencia Wanchaq"),
+                List.of(x.getDeliveryMethod(), x.getShippingName(), x.getShippingDni(), x.getShippingPhone(), x.getShippingDepartment(), x.getShippingAgency()));
+        // Cambiar de verdad el destino sí se aplica, y no deja la agencia vieja.
+        crear(con(vacio, "shippingAddress", "Lince"));
+        x = enBase(o);
+        assertEquals(List.of("LIMA", "Lince", ""), List.of(x.getDeliveryMethod(), x.getShippingAddress(), x.getShippingAgency()));
+        crear(con(vacio, "shippingAddress", ""));
+        assertEquals("Lince", enBase(o).getShippingAddress());
+    }
+
+    @Test
+    void textosQueNoEntran_dan400Claro() throws Exception {
+        abrir();
+        for (String k : List.of("clientName", "clientPhone", "channel", "deliveryMethod", "shippingName", "shippingDni", "shippingPhone", "shippingAddress",
+                "shippingDepartment", "shippingAgency", "yapeReference", "existingOrderCode")) {
+            for (String v : List.of("9".repeat(300), "Ana\u0000Prueba")) {
+                String m = rechazo(con(pedido(belleza(SOL, 1)), k, v));
+                assertTrue(m.contains("no puede pasar de") || m.contains("no se puede leer"), k + ": " + m);
+            }
+        }
+        for (String k : List.of("clientName", "clientPhone")) assertTrue(rechazo(con(pedido(belleza(SOL, 1)), k, " ")).contains("Completa"));
+        assertTrue(mensaje(post("/api/orders"), "no soy un pedido").contains("No pudimos leer"));
+        // Sumar muchas veces acumula la referencia de pago sin pasarse de la columna.
+        Product p = perfume();
+        String code = crear(con(conPerfume(pedido(null), p, 1, "CONSOLIDADO"), "yapeReference", "A".repeat(190))).get("orderCode").asText();
+        crear(con(con(conPerfume(pedido(null), p, 1, "CONSOLIDADO"), "yapeReference", "B".repeat(190)), "existingOrderCode", code));
+        assertEquals(255, orderRepo.findByOrderCode(code).orElseThrow().getYapeReference().length());
+    }
+
     /** La lista del servidor se genera desde la web: si alguien cambia un precio en un solo lado, esto falla. */
     @Test
     void mismosPreciosQueLaWeb() throws Exception {

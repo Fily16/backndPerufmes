@@ -7,6 +7,7 @@ import java.util.List;
 
 public interface RetailSaleRepository extends JpaRepository<RetailSale, Long> {
     List<RetailSale> findByProductId(Long productId);
+    List<RetailSale> findByOrderId(Long orderId);
 
     @Query("SELECT COALESCE(SUM(rs.salePricePen * rs.quantity), 0) FROM RetailSale rs")
     double sumTotalRevenue();

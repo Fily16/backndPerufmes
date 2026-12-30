@@ -184,12 +184,16 @@ class ClaimBookTest {
             try { return x.getAllRecipients()[0].toString(); } catch (Exception e) { throw new RuntimeException(e); }
         }).toList());
         Claim c = repo.findAll().get(0);
-        String copia = email.buildClaimHtml(c, false);
+        String aviso = email.buildClaimHtml(c);
         for (String dato : List.of(c.getCode(), "Yan Fily Baca Torres", "10778522107", "Ana Prueba", "70000001", "S/ 64.00", "Que me lo cambien", "INDECOPI", "15 días hábiles", "&lt;script&gt;"))
-            assertTrue(copia.contains(dato), dato);
-        assertFalse(copia.contains("<script>"));
-        assertEquals(1, copia.split("Domicilio", -1).length - 1, "el domicilio del proveedor no sale mientras este vacio");
-        assertTrue(email.buildClaimHtml(c, true).contains("vence el"));
+            assertTrue(aviso.contains(dato), dato);
+        assertFalse(aviso.contains("<script>"));
+        assertEquals(1, aviso.split("Domicilio", -1).length - 1, "el domicilio del proveedor no sale mientras este vacio");
+        assertTrue(aviso.contains("vence el"));
+        // El correo lo escribe cualquiera: la copia no lleva nada de lo que escribió, o serviría para mandar textos ajenos.
+        String copia = email.buildClaimReceipt(c);
+        for (String dato : List.of(c.getCode(), "Yan Fily Baca Torres", "10778522107", "INDECOPI", "15 días hábiles", "hora de Lima")) assertTrue(copia.contains(dato), dato);
+        for (String dato : List.of("Ana Prueba", "70000001", "script", "Que me lo cambien", "S/ 64.00", "Calle Prueba", "ana@prueba", "http")) assertFalse(copia.contains(dato), dato);
         // Viernes 2 de enero de 2026 + 15 dias de lunes a viernes.
         assertEquals(LocalDate.of(2026, 1, 23), EmailService.claimDeadline(LocalDate.of(2026, 1, 2)));
     }

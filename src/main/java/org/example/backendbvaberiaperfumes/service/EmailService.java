@@ -135,9 +135,9 @@ public class EmailService {
             }
             String type = "QUEJA".equals(claim.getType()) ? "Queja" : "Reclamo";
             String[] owner = Arrays.stream(notifyEmails.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toArray(String[]::new);
-            if (owner.length > 0) sendClaimTo("aviso", claim, type + " N° " + claim.getCode() + " · Libro de Reclamaciones", buildClaimHtml(claim, true), owner);
+            if (owner.length > 0) sendClaimTo("aviso", claim, type + " N° " + claim.getCode() + " · Libro de Reclamaciones", buildClaimHtml(claim), owner);
             String copy = claim.getEmail() != null ? claim.getEmail() : claim.getGuardianEmail();
-            if (copy != null) sendClaimTo("copia", claim, "Tu Hoja de Reclamación N° " + claim.getCode() + " · Nurevia", buildClaimHtml(claim, false), new String[]{ copy });
+            if (copy != null) sendClaimTo("copia", claim, "Tu Hoja de Reclamación N° " + claim.getCode() + " · Nurevia", buildClaimReceipt(claim), new String[]{ copy });
         }, "claim-mail-" + claim.getSheetNumber()).start();
     }
 
@@ -149,7 +149,7 @@ public class EmailService {
     }
 
     /** Hoja completa, con los mismos datos del Anexo I del Reglamento del Libro de Reclamaciones. */
-    String buildClaimHtml(Claim c, boolean forOwner) {
+    String buildClaimHtml(Claim c) {
         java.time.ZonedDateTime when = c.getCreatedAt().atZone(Claim.LIMA);
         StringBuilder rows = new StringBuilder();
         claimSection(rows, "Proveedor");
@@ -180,10 +180,8 @@ public class EmailService {
         claimRow(rows, "Respuesta por", "CARTA".equals(c.getResponseChannel()) ? "Carta al domicilio" : "Correo electrónico");
         claimRow(rows, "Conformidad", "El consumidor declaró estar conforme con lo escrito.");
 
-        String intro = forOwner
-                ? "Responde por escrito, por " + ("CARTA".equals(c.getResponseChannel()) ? "carta" : "correo") + ", en 15 días hábiles como máximo. No se puede ampliar. "
-                    + "Sin contar feriados, vence el " + claimDeadline(when.toLocalDate()).format(DateTimeFormatter.ofPattern("dd/MM/yyyy")) + "."
-                : "Recibimos tu hoja. Te responderemos por escrito en 15 días hábiles como máximo.";
+        String intro = "Responde por escrito, por " + ("CARTA".equals(c.getResponseChannel()) ? "carta" : "correo") + ", en 15 días hábiles como máximo. No se puede ampliar. "
+                    + "Sin contar feriados, vence el " + claimDeadline(when.toLocalDate()).format(DateTimeFormatter.ofPattern("dd/MM/yyyy")) + ".";
         return "<div style=\"font-family:Arial,Helvetica,sans-serif;max-width:640px;margin:0 auto;color:#1a1a1a\">"
             + "<h2 style=\"margin:0;font-size:20px\">Libro de Reclamaciones</h2>"
             + "<p style=\"margin:4px 0 0;font-size:15px\"><b>Hoja de Reclamación N° " + c.getCode() + "</b><br>"
@@ -192,6 +190,29 @@ public class EmailService {
             + "<table style=\"width:100%;border-collapse:collapse;font-size:14px\">" + rows + "</table>"
             + "<p style=\"margin-top:18px;font-size:12px;color:#555\">La formulación del reclamo no impide acudir a otras vías de solución de controversias ni es requisito previo para interponer una denuncia ante el INDECOPI. "
             + "El proveedor debe dar respuesta en un plazo no mayor a quince (15) días hábiles.</p></div>";
+    }
+
+    /**
+     * Constancia para el consumidor. El correo lo escribe cualquiera, sin comprobar que sea suyo: por eso NO lleva nada
+     * de lo que escribio (ni su nombre), o la tienda serviria para mandar mensajes ajenos. La hoja completa la guarda o
+     * imprime en la pagina al registrarla.
+     */
+    String buildClaimReceipt(Claim c) {
+        StringBuilder rows = new StringBuilder();
+        claimRow(rows, "Proveedor", providerName);
+        claimRow(rows, "RUC", providerRuc);
+        claimRow(rows, "Tipo", "QUEJA".equals(c.getType()) ? "Queja" : "Reclamo");
+        claimRow(rows, "Sobre", "SERVICIO".equals(c.getItemType()) ? "Un servicio" : "Un producto");
+        claimRow(rows, "Respuesta por", "CARTA".equals(c.getResponseChannel()) ? "Carta al domicilio" : "Correo electrónico");
+        return "<div style=\"font-family:Arial,Helvetica,sans-serif;max-width:640px;margin:0 auto;color:#1a1a1a\">"
+            + "<h2 style=\"margin:0;font-size:20px\">Libro de Reclamaciones</h2>"
+            + "<p style=\"margin:4px 0 0;font-size:15px\"><b>Hoja de Reclamación N° " + c.getCode() + "</b><br>"
+            + c.getCreatedAt().atZone(Claim.LIMA).format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")) + " (hora de Lima)</p>"
+            + "<p style=\"margin:14px 0;font-size:14px\">Recibimos tu hoja y ya está registrada. Te responderemos por escrito en 15 días hábiles como máximo.</p>"
+            + "<table style=\"width:100%;border-collapse:collapse;font-size:14px\">" + rows + "</table>"
+            + "<p style=\"margin:14px 0;font-size:14px\">Por seguridad, este correo no repite lo que escribiste. Si necesitas la hoja completa, pídela por WhatsApp con el número de arriba.</p>"
+            + "<p style=\"margin-top:18px;font-size:12px;color:#555\">La formulación del reclamo no impide acudir a otras vías de solución de controversias ni es requisito previo para interponer una denuncia ante el INDECOPI. "
+            + "Si no registraste ninguna hoja, ignora este correo.</p></div>";
     }
 
     private static void claimSection(StringBuilder rows, String title) {

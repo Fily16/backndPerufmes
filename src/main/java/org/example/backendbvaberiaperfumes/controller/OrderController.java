@@ -10,6 +10,9 @@ import org.example.backendbvaberiaperfumes.repository.OrderRepository;
 import org.example.backendbvaberiaperfumes.service.ConsolidadoService;
 import org.example.backendbvaberiaperfumes.service.EmailService;
 import org.example.backendbvaberiaperfumes.service.nso.NsoBlockedException;
+import org.example.backendbvaberiaperfumes.util.HourlyLimit;
+import org.example.backendbvaberiaperfumes.util.Phones;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -30,16 +33,20 @@ public class OrderController {
     private final CurrentAdminProvider currentAdmin;
     private final EmailService emailService;
     private final OrderPublicAccess publicAccess;
+    /** Pedidos nuevos por conexión. Los reintentos y los rechazados no cuentan. */
+    private final HourlyLimit newOrders;
 
     public OrderController(ConsolidadoService consolidadoService, OrderRepository orderRepo,
                           OrderItemRepository orderItemRepo, CurrentAdminProvider currentAdmin,
-                          EmailService emailService, OrderPublicAccess publicAccess) {
+                          EmailService emailService, OrderPublicAccess publicAccess,
+                          @Value("${ORDERS_MAX_PER_HOUR:10}") int maxNewPerHour) {
         this.consolidadoService = consolidadoService;
         this.orderRepo = orderRepo;
         this.orderItemRepo = orderItemRepo;
         this.currentAdmin = currentAdmin;
         this.emailService = emailService;
         this.publicAccess = publicAccess;
+        this.newOrders = new HourlyLimit(maxNewPerHour);
     }
 
     /** Marca qué vendedor (admin) gestionó el pedido y lo guarda. */
@@ -60,12 +67,21 @@ public class OrderController {
         String existing = request.getExistingOrderCode();
         boolean adding = existing != null && !existing.isBlank();
         if (adding && publicAccess.isBlocked(http)) return publicAccess.tooMany();
+        String origin = ClaimController.origin(http);
+        boolean counted = false, done = false;
         try {
             // Reintento del mismo intento de compra (el navegador se quedó sin respuesta): mismo pedido, sin otro correo.
             java.util.Optional<Order> already = consolidadoService.findByRequestKey(request.getRequestKey());
             if (already.isPresent()) return ResponseEntity.ok(repeated(already.get(), request));
 
+            if (!adding && !OrderPublicAccess.hasSession()) {
+                if (!newOrders.take(origin)) {
+                    return ResponseEntity.status(429).body(Map.of("message", "Se hicieron muchos pedidos desde esta conexión. Espera una hora o escríbenos por WhatsApp y lo registramos."));
+                }
+                counted = true;
+            }
             Order order = consolidadoService.createOrder(request);
+            done = true;
             // Notificar por correo cuando el cliente finaliza su pedido.
             emailService.sendNewOrderNotification(order.getId());
             return ResponseEntity.ok(publicAccess.view(order));
@@ -84,13 +100,23 @@ public class OrderController {
         } catch (Exception e) {
             // Error general del servidor
             return ResponseEntity.status(500).body(Map.of("message", "Error interno al procesar el pedido."));
+        } finally {
+            if (counted && !done) newOrders.giveBack(origin);
         }
     }
+
+    /** Falta el nombre o el celular. */
+    @ExceptionHandler(org.springframework.web.bind.MethodArgumentNotValidException.class)
+    ResponseEntity<?> incomplete() { return ResponseEntity.badRequest().body(Map.of("message", "Completa tu nombre y número de WhatsApp.")); }
+
+    /** Cuerpo que no es un pedido, o un número que no entra. */
+    @ExceptionHandler(org.springframework.http.converter.HttpMessageNotReadableException.class)
+    ResponseEntity<?> unreadable() { return ResponseEntity.badRequest().body(Map.of("message", "No pudimos leer el pedido. Actualiza la página e inténtalo otra vez.")); }
 
     /** Reintento: el pedido ya guardado + si los datos de entrega cambiaron desde entonces (la web avisa sin recibirlos). */
     private Object repeated(Order o, OrderRequest r) {
         boolean lima = "LIMA".equalsIgnoreCase(r.getDeliveryMethod());
-        boolean same = same(o.getClientPhone(), r.getClientPhone()) && same(o.getDeliveryMethod(), r.getDeliveryMethod())
+        boolean same = Phones.same(o.getClientPhone(), r.getClientPhone()) && same(o.getDeliveryMethod(), r.getDeliveryMethod())
                 && (r.getPayOnDelivery() == null || r.getPayOnDelivery() == o.isPayOnDelivery())
                 && (lima ? same(o.getShippingAddress(), r.getShippingAddress()) : (same(o.getShippingAgency(), r.getShippingAgency()) && same(o.getShippingName(), r.getShippingName())
                         && same(o.getShippingPhone(), r.getShippingPhone()) && same(o.getShippingDni(), r.getShippingDni())));

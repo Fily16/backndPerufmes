@@ -23,6 +23,11 @@ public class RetailSale {
     private Double costPen;
     private Double profitPen;
     private String channel = "WHATSAPP";
+
+    /** Pedido de la web que la originó (null en las demás): al rechazarlo se deshace. */
+    @Column(name = "order_id")
+    private Long orderId;
+
     private LocalDateTime saleDate;
     private LocalDateTime createdAt;
 
@@ -51,6 +56,8 @@ public class RetailSale {
     public void setProfitPen(Double profitPen) { this.profitPen = profitPen; }
     public String getChannel() { return channel; }
     public void setChannel(String channel) { this.channel = channel; }
+    public Long getOrderId() { return orderId; }
+    public void setOrderId(Long orderId) { this.orderId = orderId; }
     public LocalDateTime getSaleDate() { return saleDate; }
     public void setSaleDate(LocalDateTime saleDate) { this.saleDate = saleDate; }
     public LocalDateTime getCreatedAt() { return createdAt; }

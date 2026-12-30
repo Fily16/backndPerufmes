@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.servlet.http.HttpServletRequest;
 import org.example.backendbvaberiaperfumes.model.Order;
 import org.example.backendbvaberiaperfumes.repository.OrderRepository;
+import org.example.backendbvaberiaperfumes.util.Phones;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
@@ -79,7 +80,7 @@ public class OrderPublicAccess {
             body.put("clientPhone", order.getClientPhone());
             return ResponseEntity.ok(body);
         }
-        if (order == null || !typed.equals(digits(order.getClientPhone()))) {
+        if (order == null || !Phones.same(typed, order.getClientPhone())) {
             record(http, code, typed);
             return notFound();
         }
@@ -156,7 +157,7 @@ public class OrderPublicAccess {
         }
     }
 
-    private static boolean hasSession() {
+    static boolean hasSession() {
         var auth = SecurityContextHolder.getContext().getAuthentication();
         return auth != null && auth.isAuthenticated() && !(auth instanceof AnonymousAuthenticationToken);
     }

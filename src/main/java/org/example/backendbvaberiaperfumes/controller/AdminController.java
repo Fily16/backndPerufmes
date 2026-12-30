@@ -219,10 +219,10 @@ public class AdminController {
         java.util.Set<String> paid = java.util.Set.of("PAGADO", "VERIFICADO");
         java.util.Set<String> active = java.util.Set.of("SEPARADO", "PENDIENTE_RESTO", "PAGADO", "VERIFICADO");
 
-        // 2) Promociones: pedidos STOCK aceptados (VERIFICADO) con líneas de promo
+        // 2) Promociones: pedidos STOCK aceptados (VERIFICADO) o cobrados (PAGADO) con líneas de promo
         for (Order o : orderRepo.findAll()) {
             if (!"STOCK".equalsIgnoreCase(o.getChannel())) continue;
-            if (!"VERIFICADO".equals(o.getPaymentStatus())) continue;
+            if (!paid.contains(o.getPaymentStatus())) continue;
             if (o.getPromos() == null || o.getPromos().isEmpty()) continue;
             double promoProfit = 0;
             for (org.example.backendbvaberiaperfumes.model.OrderPromo op : o.getPromos()) {
