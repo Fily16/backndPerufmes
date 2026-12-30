@@ -13,7 +13,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Reparto de belleza en Lima y Callao: en qué distritos se puede pagar al recibir y desde qué monto el envío es gratis.
+ * Reparto en Lima y Callao: en qué distritos se puede pagar al recibir y desde qué monto el envío es gratis.
  * La lista (envios-lima.json) se GENERA desde envios.json de la web con herramientas/precios-servidor.mjs.
  */
 @Service
@@ -46,14 +46,16 @@ public class DeliveryRates {
         Double from = lima ? freeFrom.get(plain(order.getShippingAddress())) : null;
         order.setFreeShipping(beauty && from != null && order.beautyTotal() >= from);
 
+        // Por encargo solo cubre la belleza; con perfumes en stock (canal STOCK), todo el pedido.
+        boolean covered = beauty || "STOCK".equals(order.getChannel());
         if (Boolean.TRUE.equals(asked)) {
             if (!payOnDelivery) throw new IllegalArgumentException("El pago al recibir no está disponible por ahora. Elige pagar antes del envío.");
-            if (!beauty) throw new IllegalArgumentException("El pago al recibir es solo para productos de belleza.");
+            if (!covered) throw new IllegalArgumentException("Los perfumes por encargo no se pagan al recibir: se separan con un adelanto.");
             if (!lima) throw new IllegalArgumentException("El pago al recibir es solo en Lima y Callao. A provincia se paga antes del envío.");
             if (from == null) throw new IllegalArgumentException("En ese distrito no hay pago al recibir. Revisa el distrito o elige pagar antes del envío.");
         }
         boolean wants = asked != null ? asked : order.isPayOnDelivery();
-        order.setPayOnDelivery(wants && payOnDelivery && beauty && from != null);
+        order.setPayOnDelivery(wants && payOnDelivery && covered && from != null);
     }
 
     /** Igual que normalizar() de la web: «Rímac » y «rimac» son el mismo distrito. */

@@ -71,8 +71,8 @@ public class Order {
     private String requestKey;
 
     /**
-     * Lo confirmó el dueño para belleza en Lima y Callao: los productos y su envío se pagan al recibir. Los perfumes del
-     * mismo pedido siguen con su separación. Vacío en los pedidos de antes (= no).
+     * Lo confirmó el dueño para Lima y Callao: la belleza, los perfumes en stock y su envío se pagan al recibir. Los
+     * perfumes por encargo del mismo pedido siguen con su separación. Vacío en los pedidos de antes (= no).
      */
     @Column(name = "pay_on_delivery")
     private Boolean payOnDelivery;

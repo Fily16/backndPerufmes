@@ -386,12 +386,46 @@ class BeautyOrderTest {
         assertTrue(rechazo(con(aLima("Ancón", SOL, 1), "payOnDelivery", true)).contains("En ese distrito"));
         for (String d : Arrays.asList("", null, "Lima")) assertTrue(rechazo(con(aLima(d, SOL, 1), "payOnDelivery", true)).contains("En ese distrito"));
         assertTrue(rechazo(con(pedido(belleza(SOL, 1)), "payOnDelivery", true)).contains("solo en Lima y Callao"));
-        assertTrue(rechazo(con(conPerfume(con(con(pedido(null), "deliveryMethod", "LIMA"), "shippingAddress", "Lince"), p, 3, "CONSOLIDADO"), "payOnDelivery", true)).contains("solo para productos de belleza"));
+        assertTrue(rechazo(con(conPerfume(con(con(pedido(null), "deliveryMethod", "LIMA"), "shippingAddress", "Lince"), p, 3, "CONSOLIDADO"), "payOnDelivery", true)).contains("por encargo no se pagan al recibir"));
 
         // Mixto: vale para la belleza; los perfumes siguen con su separación.
         JsonNode mixto = crear(con(conPerfume(aLima("Lince", SOL, 1), p, 3, "CONSOLIDADO"), "payOnDelivery", true));
         assertEquals(List.of(true, false), marcas(mixto));
         assertEquals(3 * pricing.getDepositPerUnit(), mixto.get("depositAmountPen").asDouble());
+    }
+
+    @Test
+    void pagoAlRecibir_perfumesEnStock_solosOConBelleza_sinSeparacion() throws Exception {
+        abrir();
+        Product p = perfume();
+        retail.addStock(p.getId(), 20, 100.0, "prueba");
+        double porUnidad = pricing.getDepositPerUnit();
+        Map<String, Object> lima = con(con(pedido(null), "deliveryMethod", "LIMA"), "shippingAddress", "Lince");
+        JsonNode solo = crear(con(conPerfume(new LinkedHashMap<>(lima), p, 2, "STOCK"), "payOnDelivery", true));
+        assertEquals(List.of(true, false), marcas(solo), "el envío gratis cuenta solo la belleza, aunque pase de S/ 149");
+        assertEquals(List.of(360.0, 0.0, 360.0), List.of(solo.get("totalPen").asDouble(), solo.get("depositAmountPen").asDouble(), solo.get("remainingPen").asDouble()));
+        String correo = html(solo);
+        assertTrue(correo.contains("<b>Al recibir</b>: S/ 360.00 + envío"));
+        assertFalse(correo.toLowerCase().contains("separación"));
+        JsonNode normal = crear(conPerfume(new LinkedHashMap<>(lima), p, 2, "STOCK"));
+        assertEquals(List.of(false, 2 * porUnidad), List.of(normal.get("payOnDelivery").asBoolean(), normal.get("depositAmountPen").asDouble()), "sin pedirlo, como siempre");
+
+        JsonNode mixto = crear(con(conPerfume(aLima("Lince", SOL, 3), p, 1, "STOCK"), "payOnDelivery", true));
+        assertEquals(List.of(true, true), marcas(mixto));
+        assertEquals(List.of(372.0, 0.0), List.of(mixto.get("totalPen").asDouble(), mixto.get("depositAmountPen").asDouble()));
+        assertTrue(html(mixto).contains("<b>Al recibir</b>: S/ 372.00</td>"));
+
+        // Editar o sumar no hace aparecer una separación; pasar a provincia trae la de todas sus unidades.
+        String code = solo.get("orderCode").asText();
+        Map<String, Object> m = con(conPerfume(new LinkedHashMap<>(lima), p, 3, "STOCK"), "existingOrderCode", code);
+        JsonNode e = leer(llamar(put("/api/orders/edit-by-client"), m));
+        assertEquals(List.of(540.0, 0.0, true), List.of(e.get("totalPen").asDouble(), e.get("depositAmountPen").asDouble(), e.get("payOnDelivery").asBoolean()));
+        assertEquals(0, crear(con(conPerfume(new LinkedHashMap<>(lima), p, 1, "STOCK"), "existingOrderCode", code)).get("depositAmountPen").asDouble());
+        JsonNode lejos = crear(con(conPerfume(pedido(null), p, 1, "STOCK"), "existingOrderCode", code));
+        assertEquals(List.of(false, 5 * porUnidad), List.of(lejos.get("payOnDelivery").asBoolean(), lejos.get("depositAmountPen").asDouble()));
+
+        for (Map<String, Object> malo : List.of(conPerfume(pedido(null), p, 1, "STOCK"), conPerfume(con(new LinkedHashMap<>(lima), "shippingAddress", "Ancón"), p, 1, "STOCK")))
+            rechazo(con(malo, "payOnDelivery", true));
     }
 
     @Test

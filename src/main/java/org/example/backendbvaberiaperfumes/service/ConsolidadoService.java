@@ -419,6 +419,7 @@ public class ConsolidadoService {
 
         // 4c. Agregar productos de belleza. No suman a newUnitsAdded: la separación es solo de perfumes.
         if (BeautyOrderService.has(request)) beauty.addTo(order, request.getBeautyItems());
+        boolean wasOnDelivery = order.isPayOnDelivery();
         deliveryRates.applyTo(order, request.getPayOnDelivery());
 
         order.recalculateTotal();
@@ -426,7 +427,14 @@ public class ConsolidadoService {
         // 5. Cobrar SOLO la separación de las unidades nuevas añadidas
         double currentDeposit = order.getDepositAmountPen() != null ? order.getDepositAmountPen() : 0.0;
         double addedDeposit = newUnitsAdded * pricing.getDepositPerUnit();
-        order.setDepositAmountPen(currentDeposit + addedDeposit);
+        double deposit = currentDeposit + addedDeposit;
+        if ("STOCK".equals(channel)) {
+            // Al recibir se paga todo: no hay separación. Si dejó de serlo, vuelve la de todas sus unidades.
+            if (order.isPayOnDelivery()) deposit = 0;
+            else if (wasOnDelivery) deposit = pricing.getDepositPerUnit() * (order.getItems().stream().mapToInt(OrderItem::getQuantity).sum()
+                    + order.getPromos().stream().mapToInt(OrderPromo::getQuantity).sum());
+        }
+        order.setDepositAmountPen(deposit);
         order.setRemainingPen(order.getTotalPen() - order.getDepositAmountPen());
 
         Order saved = orderRepo.save(order);
@@ -786,7 +794,8 @@ public class ConsolidadoService {
 
         // Deposit: recalculate based on current total units
         double depositPerUnit = pricing.getDepositPerUnit();
-        double correctDeposit = newTotalUnits * depositPerUnit;
+        boolean allOnDelivery = "STOCK".equals(channel) && order.isPayOnDelivery();
+        double correctDeposit = allOnDelivery ? 0 : newTotalUnits * depositPerUnit;
 
         if (newTotalUnits > oldUnits) {
             // Client added more units → needs to pay extra, mark as pending

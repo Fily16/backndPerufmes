@@ -305,8 +305,9 @@ public class EmailService {
         }
 
         // Solo en pedidos con belleza que lo llevan: los demás correos quedan como siempre.
-        String pago = !order.isPayOnDelivery() ? "" : detailRow("Pago", "<b>Al recibir</b>: S/ " + money(beautyTotal)
-                + (onlyBeauty ? "" : " de belleza") + (order.isFreeShipping() ? "" : " + envío"));
+        boolean allOnDelivery = order.isPayOnDelivery() && "STOCK".equalsIgnoreCase(order.getChannel());
+        String pago = !order.isPayOnDelivery() ? "" : detailRow("Pago", "<b>Al recibir</b>: S/ " + money(allOnDelivery ? order.getTotalPen() : beautyTotal)
+                + (allOnDelivery ? "" : " de belleza") + (order.isFreeShipping() ? "" : " + envío"));
         String envio = !order.isFreeShipping() ? "" : detailRow("Envío", "<b>Gratis</b>: lo paga Nurevia");
 
         String fecha = order.getUpdatedAt() != null
@@ -330,11 +331,11 @@ public class EmailService {
             + "</tr></thead><tbody>" + rows + "</tbody></table>"
             + "<table style=\"width:100%;font-size:15px;margin-top:14px\">"
             + "<tr><td style=\"padding:3px 0;color:#777\">Unidades</td><td style=\"padding:3px 0;text-align:right\">" + totalUnits + "</td></tr>"
-            + (onlyBeauty ? "" : "<tr><td style=\"padding:3px 0;color:#777\">Separación</td><td style=\"padding:3px 0;text-align:right\">S/ " + money(order.getDepositAmountPen()) + "</td></tr>"
+            + (onlyBeauty || allOnDelivery ? "" : "<tr><td style=\"padding:3px 0;color:#777\">Separación</td><td style=\"padding:3px 0;text-align:right\">S/ " + money(order.getDepositAmountPen()) + "</td></tr>"
             + "<tr><td style=\"padding:3px 0;color:#777\">Resta por pagar</td><td style=\"padding:3px 0;text-align:right\">S/ " + money(order.getRemainingPen()) + "</td></tr>")
             + "<tr><td style=\"padding:8px 0 0;font-weight:800;font-size:17px\">Total</td><td style=\"padding:8px 0 0;text-align:right;font-weight:800;font-size:17px\">S/ " + money(order.getTotalPen()) + "</td></tr>"
             + "</table>"
-            + "<p style=\"margin-top:18px;font-size:12px;color:#aaa\">Nurevia · notificación automática" + (onlyBeauty ? "" : " de separación") + "</p>"
+            + "<p style=\"margin-top:18px;font-size:12px;color:#aaa\">Nurevia · notificación automática" + (onlyBeauty || allOnDelivery ? "" : " de separación") + "</p>"
             + "</div></div>";
     }
 

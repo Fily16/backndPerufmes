@@ -37,7 +37,7 @@ public class OrderRequest {
     /** Clave del intento, opcional. Con la misma clave se devuelve el mismo pedido, sin crear otro. */
     private String requestKey;
 
-    /** Paga al recibir (solo belleza en Lima y Callao). null = no lo dijo. */
+    /** Paga al recibir (belleza y perfumes en stock, en Lima y Callao). null = no lo dijo. */
     private Boolean payOnDelivery;
 
     public Boolean getPayOnDelivery() { return payOnDelivery; }
