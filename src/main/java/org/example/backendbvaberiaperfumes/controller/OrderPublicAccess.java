@@ -98,10 +98,11 @@ public class OrderPublicAccess {
         return body.put(field, value);
     }
 
-    /** Quien acaba de crear el pedido o acerto su celular ve su nombre; el resto de datos personales nunca sale. */
+    /** Quien acaba de crear el pedido o acerto su celular ve su nombre y si va a Lima o a provincia; el resto de datos personales nunca sale. */
     private ObjectNode ownerView(Order order) {
         ObjectNode body = publicFields(order);
         body.put("clientName", order.getClientName());
+        body.put("deliveryMethod", order.getDeliveryMethod());
         return body;
     }
 

@@ -129,16 +129,17 @@ public class OrderController {
 
     // Admin: get all orders (con filtros opcionales del ERP)
     @GetMapping
-    public List<Order> getAll(@RequestParam(required = false) String status,
+    public ResponseEntity<?> getAll(@RequestParam(required = false) String status,
                               @RequestParam(required = false) String deliveryMethod,
                               @RequestParam(required = false) String seller,
                               @RequestParam(required = false) Long consolidadoId) {
+        if (status != null && status.chars().anyMatch(c -> c < 32)) return ResponseEntity.badRequest().body(Map.of("message", "Ese estado no existe."));
         List<Order> list = (status != null) ? orderRepo.findByPaymentStatus(status) : orderRepo.findAll();
-        return list.stream()
+        return ResponseEntity.ok(list.stream()
                 .filter(o -> deliveryMethod == null || deliveryMethod.equalsIgnoreCase(o.getDeliveryMethod()))
                 .filter(o -> seller == null || seller.equalsIgnoreCase(o.getAttendedBy()))
                 .filter(o -> consolidadoId == null || consolidadoId.equals(o.getConsolidadoId()))
-                .collect(Collectors.toList());
+                .collect(Collectors.toList()));
     }
 
     // Admin: get order by id

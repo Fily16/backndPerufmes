@@ -131,6 +131,7 @@ class OrderPublicAccessTest {
         JsonNode o = sinPrivados(llamar(get("/api/orders/code/" + code), null));
         assertEquals("911222333", o.get("clientPhone").asText().replaceAll("\\s+", ""));
         assertEquals("A***", o.get("clientName").asText());
+        assertFalse(o.has("deliveryMethod"), "sin celular, nada nuevo");
         JsonNode linea = o.get("items").get(0);
         assertEquals(List.of(perfume.getId(), 1, 100.0), List.of(linea.get("product").get("id").asLong(),
                 linea.get("quantity").asInt(), linea.get("unitPricePen").asDouble()));
@@ -155,7 +156,7 @@ class OrderPublicAccessTest {
     void conElCelular_soloElDuenoDelPedido() throws Exception {
         String code = pedido();
         JsonNode o = sinPrivados(llamar(get("/api/orders/code/" + code).header(OrderPublicAccess.PHONE_HEADER, "911 222 333"), null));
-        assertEquals("Ana Prueba", o.get("clientName").asText());
+        assertEquals(List.of("Ana Prueba", "PROVINCIA"), List.of(o.get("clientName").asText(), o.get("deliveryMethod").asText()));
         assertFalse(o.has("clientPhone"));
         MockHttpServletResponse otro = llamar(get("/api/orders/code/" + code).header(OrderPublicAccess.PHONE_HEADER, "900000000"), null);
         MockHttpServletResponse nada = llamar(get("/api/orders/code/AS-99999").header(OrderPublicAccess.PHONE_HEADER, "900000000"), null);
@@ -166,6 +167,8 @@ class OrderPublicAccessTest {
     @Test
     void conSesion_elPanelVeTodo_ySinLimite() throws Exception {
         String code = pedido(), t = token();
+        assertEquals(400, llamar(get("/api/orders").param("status", "\u0000").header("Authorization", t), null).getStatus());
+        assertTrue(om.readTree(llamar(get("/api/orders").param("status", "PENDIENTE_SEPARACION").header("Authorization", t), null).getContentAsString()).size() > 0);
         for (int i = 0; i < 15; i++) llamar(get("/api/orders/code/AS-88" + i).header("Authorization", t), null);
         JsonNode o = om.readTree(llamar(get("/api/orders/code/" + code).header("Authorization", t), null).getContentAsString(StandardCharsets.UTF_8));
         assertEquals(List.of("70000001", "922333444", "Recibe Prueba", "Calle Prueba 123", "Agencia Prueba", "Vendedor Prueba", "OP-555", "Ana Prueba"),
