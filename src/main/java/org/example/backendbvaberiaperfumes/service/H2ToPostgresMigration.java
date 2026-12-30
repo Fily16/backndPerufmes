@@ -43,7 +43,7 @@ public class H2ToPostgresMigration implements CommandLineRunner {
     /**
      * Orden padre -> hijo para respetar llaves foráneas al insertar.
      * MANTENER ESTA LISTA AL DIA: cada entidad/tabla nueva que deba sobrevivir la migracion se agrega aqui
-     * (si no, sus datos NO se copian). Hoy estan las 28 entidades de model/.
+     * (si no, sus datos NO se copian). Hoy estan las 30 entidades de model/.
      * FK reales (JPA): supplier_offers/supplier_constraints -> suppliers (+ products), orders -> consolidados,
      * order_items/order_promos/order_beauty_items -> orders, promotion_items -> promotions, retail_* -> products,
      * purchase_plan_lines -> purchase_plans. El resto guarda ids sueltos (Long sin FK): el orden solo es prolijo.
@@ -56,7 +56,7 @@ public class H2ToPostgresMigration implements CommandLineRunner {
             "import_batches", "match_candidates", "image_cache", "missing_resolution",
             "purchase_plans", "purchase_plan_lines",
             "nso_records", "product_nso", "nso_candidates", "nso_aliases", "nso_events",
-            "claims"
+            "claims", "funnel_counts", "reviews"
     };
 
     @Override

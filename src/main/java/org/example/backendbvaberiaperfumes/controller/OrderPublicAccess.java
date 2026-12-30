@@ -132,7 +132,7 @@ public class OrderPublicAccess {
         return ResponseEntity.status(429).body(Map.of("message", "Demasiados intentos. Espera una hora o escríbenos por WhatsApp."));
     }
 
-    private static ResponseEntity<?> notFound() {
+    static ResponseEntity<?> notFound() {
         return ResponseEntity.status(404).body(Map.of("message", "No encontramos un pedido con esos datos."));
     }
 

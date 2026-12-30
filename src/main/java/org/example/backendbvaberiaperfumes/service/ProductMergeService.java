@@ -37,6 +37,7 @@ public class ProductMergeService {
     private final MatchCandidateRepository candidateRepo;
     private final ExcelImportService importService;
     private final NsoService nsoService;
+    private final ReviewRepository reviewRepo;
 
     public ProductMergeService(ProductRepository productRepo,
                                SupplierOfferRepository offerRepo,
@@ -46,7 +47,8 @@ public class ProductMergeService {
                                PromotionItemRepository promoItemRepo,
                                MatchCandidateRepository candidateRepo,
                                ExcelImportService importService,
-                               NsoService nsoService) {
+                               NsoService nsoService,
+                               ReviewRepository reviewRepo) {
         this.productRepo = productRepo;
         this.offerRepo = offerRepo;
         this.orderItemRepo = orderItemRepo;
@@ -56,6 +58,7 @@ public class ProductMergeService {
         this.candidateRepo = candidateRepo;
         this.importService = importService;
         this.nsoService = nsoService;
+        this.reviewRepo = reviewRepo;
     }
 
     public static class MergeResult {
@@ -128,6 +131,8 @@ public class ProductMergeService {
             orderItemRepo.save(it);
             res.orderItemsMoved++;
         }
+
+        reviewRepo.moveToProduct(canonicalId, duplicateId);
 
         // 3. Inventario retail: los lotes se re-apuntan tal cual (el stock es por lote).
         for (RetailInventory lot : retailInvRepo.findByProductId(duplicateId)) {
