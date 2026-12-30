@@ -79,7 +79,7 @@ public class ClaimController {
     }
 
     /** IP del visitante; mismo criterio que OrderPublicAccess: la pone Cloudflare y X-Forwarded-For se puede inventar. */
-    private static String origin(HttpServletRequest http) {
+    static String origin(HttpServletRequest http) {
         String ip = http.getHeader("CF-Connecting-IP");
         if (ip == null || ip.isBlank()) return http.getRemoteAddr();
         ip = ip.trim();
